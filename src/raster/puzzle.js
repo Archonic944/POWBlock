@@ -42,14 +42,18 @@ function stream(secret, nonce, label) {
   };
 }
 
-// Shared by every candidate: rows sum to 1 with entries in thirds, so values stay
-// spread instead of saturating, and dividing by an odd number never lands on a tie.
-const ROWS = [[1, 1 / 3, -1 / 3], [1 / 3, 1, -1 / 3], [-1 / 3, 1 / 3, 1], [1, -1 / 3, 1 / 3], [1 / 3, -1 / 3, 1], [-1 / 3, 1, 1 / 3]];
+// Shared by every candidate: rows sum to 1 with entries in halves, so values stay
+// spread instead of saturating. Every engine must round the matrix output the same
+// way, so the exact result is kept a quarter away from any rounding boundary: a sum
+// of halves plus a bias of n + 1/4 (in 255ths) never ties, and the entries and the
+// bias are exact in Firefox's 1/128 fixed point as well as in Skia's floats.
+const ROWS = [[1, 1 / 2, -1 / 2], [1 / 2, 1, -1 / 2], [-1 / 2, 1 / 2, 1], [1, -1 / 2, 1 / 2], [1 / 2, -1 / 2, 1], [-1 / 2, 1, 1 / 2]];
+export const BIAS_FRACTION = 0.25;
 export function sharedMatrices(secret, rounds) {
   const next = stream(secret, '', 'matrices');
   return Array.from({ length: rounds }, () => {
     const m = [];
-    for (let i = 0; i < 3; i++) m.push(...ROWS[next(ROWS.length)], 0, (next(61) - 30) / 255);
+    for (let i = 0; i < 3; i++) m.push(...ROWS[next(ROWS.length)], 0, (next(61) - 30 + BIAS_FRACTION) / 255);
     m.push(0, 0, 0, 0, 1);
     return m;
   });
@@ -158,17 +162,42 @@ export const hits = (p, n) => beacons(p, n).every(Boolean);
 const b64 = s => Buffer.from(s).toString('base64');
 const rectsOf = pat => pat.rects.map(q => `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" fill="rgb(${q.c.join(',')})"/>`).join('');
 
+// The displacement map is built inside the filter from feFlood, feMerge and feTile
+// rather than read from SourceGraphic: Firefox marks SourceGraphic tainted whenever
+// it paints a frame and turns feDisplacementMap with a tainted map into a pass-through
+// (Filter Effects, tainted inputs), while flood, merge and tile outputs are untainted.
+// The floods reproduce the field pattern and the frame pixel for pixel.
+export function floodMap(p, cand) {
+  const S = p.size, F = p.frame, q = cand.fieldPat;
+  const rgb = c => `rgb(${c[0]},${c[1]},0)`;
+  const flood = (x, y, w, h, c, id) => `<feFlood x="${x}" y="${y}" width="${w}" height="${h}" flood-color="${rgb(c)}" result="${id}"/>`;
+  let out = `<feFlood flood-color="rgb(128,128,0)" result="mf"/>` + flood(q.dx, q.dy, q.w, q.h, q.bg, 'm0');
+  let n = 0;
+  const nodes = ['m0'];
+  for (const r of q.rects) {
+    // Rects are clipped to the pattern cell, as a pattern tile clips its content.
+    const w = Math.min(r.w, q.w - r.x), h = Math.min(r.h, q.h - r.y);
+    if (w <= 0 || h <= 0) continue;
+    out += flood(q.dx + r.x, q.dy + r.y, w, h, r.c, `m${++n}`); nodes.push(`m${n}`);
+  }
+  out += `<feMerge x="${q.dx}" y="${q.dy}" width="${q.w}" height="${q.h}" result="mc">${nodes.map(id => `<feMergeNode in="${id}"/>`).join('')}</feMerge>`;
+  out += `<feTile in="mc" x="${F}" y="${F}" width="${S - 2 * F}" height="${S - 2 * F}" result="mi"/>`;
+  out += `<feMerge result="map"><feMergeNode in="mf"/><feMergeNode in="mi"/></feMerge>`;
+  return out;
+}
+
 export function candidateSvg(p, cand) {
   const S = p.size, F = p.frame;
-  // The last matrix also writes alpha = mean of its inputs. Skia fuses adjacent color
-  // matrices into one float computation, so a separate final matrix would skip the 8-bit
-  // quantization the model relies on; reading the blend output directly avoids that.
-  let chain = `<feOffset in="SourceGraphic" dx="0" dy="0" result="s0"/>`, n = 0;
+  // The last matrix also writes alpha = (red + green) / 2 of its input. Skia fuses
+  // adjacent color matrices into one float computation, so a separate final matrix
+  // would skip the 8-bit quantization the model relies on; reading the blend output
+  // directly avoids that.
+  let chain = floodMap(p, cand) + `<feOffset in="SourceGraphic" dx="0" dy="0" result="s0"/>`, n = 0;
   p.matrices.forEach((m, r) => {
-    chain += `<feDisplacementMap in="s${n}" in2="SourceGraphic" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${n + 1}"/>`; n++;
+    chain += `<feDisplacementMap in="s${n}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${n + 1}"/>`; n++;
     chain += `<feBlend in="s${n}" in2="SourceGraphic" mode="difference" result="s${n + 1}"/>`; n++;
     const last = r === p.matrices.length - 1;
-    const v = last ? [...m.slice(0, 15), 1 / 3, 1 / 3, 1 / 3, 0, 0] : m;
+    const v = last ? [...m.slice(0, 15), 1 / 2, 1 / 2, 0, 0, BIAS_FRACTION / 255] : m;
     chain += `<feColorMatrix in="s${n}" type="matrix" values="${v.map(x => +x.toFixed(9)).join(' ')}"${last ? '' : ` result="s${n + 1}"`}/>`; n++;
   });
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;

@@ -10,6 +10,7 @@
     "serve": "node src/server.js"
   },
   "devDependencies": {
-    "playwright": "1.56.1"
+    "playwright": "1.56.1",
+    "puppeteer-core": "^24.43.1"
   }
 }

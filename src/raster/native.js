@@ -25,7 +25,7 @@ export function nativeBinary() {
 
 function job(p, cand, size) {
   const ints = [size, p.frame, p.matrices.length];
-  for (const m of p.matrices) { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ints.push(Math.round(m[i * 5 + j] * 3)); for (let i = 0; i < 3; i++) ints.push(Math.round(m[i * 5 + 4] * 255)); }
+  for (const m of p.matrices) { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ints.push(Math.round(m[i * 5 + j] * 2)); for (let i = 0; i < 3; i++) ints.push(Math.floor(m[i * 5 + 4] * 255)); }
   const cp = cand.colorPat, fp = cand.fieldPat;
   ints.push(cp.w, cp.h, cp.dx, cp.dy, cp.bg[2], cp.rects.length); for (const q of cp.rects) ints.push(q.x, q.y, q.w, q.h, q.c[2]);
   ints.push(fp.w, fp.h, fp.dx, fp.dy, fp.bg[0], fp.bg[1], fp.rects.length); for (const q of fp.rects) ints.push(q.x, q.y, q.w, q.h, q.c[0], q.c[1]);
