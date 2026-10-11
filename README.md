@@ -92,6 +92,10 @@ The server needs only Node. The tests need a Chromium for Playwright.
 
 ## Known limitations
 
+- Readout line boxes use `vertical-align: top` so their height never depends on
+  font metrics, which Blink rounds differently per device scale factor. Without
+  it a Retina or zoomed display computed different heights and never passed.
+
 - A bot with the model solves a puzzle about 60 times faster than Chromium. See
   ANALYSIS.md.
 - Exactness is established for Chromium 141. Rerun `npm run validate` on new

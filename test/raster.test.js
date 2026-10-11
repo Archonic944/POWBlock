@@ -63,10 +63,10 @@ async function startServer(opts = {}) {
   return { server, events, base: `http://localhost:${server.address().port}` };
 }
 
-test('noscript client passes the raster challenge', async () => {
+for (const dpr of [1, 2, 1.25]) test(`noscript client passes the raster challenge at device pixel ratio ${dpr}`, async () => {
   const { server, events, base } = await startServer({ config: { candidates: 12, plantedCount: 2 } });
   try {
-    const ctx = await browser.newContext({ javaScriptEnabled: false });
+    const ctx = await browser.newContext({ javaScriptEnabled: false, deviceScaleFactor: dpr });
     const page = await ctx.newPage();
     const t0 = Date.now();
     await page.goto(base + '/');

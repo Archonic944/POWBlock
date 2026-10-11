@@ -206,7 +206,9 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
     `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:var(--th)}`,
-    `r-p>i{display:inline-block;height:1px}`,
+    // vertical-align:top keeps every line box exactly 1px: baseline alignment would let
+    // font metrics, which Blink rounds differently per device scale factor, grow the line.
+    `r-p>i{display:inline-block;height:1px;vertical-align:top}`,
     ...[...new Set(p.paragraphs.flat())].map(L => `r-p>i.w${L}{width:${L}px}`),
     ...p.paragraphs.map((_, j) => `r-p.a${j}{anchor-name:--a${j}}r-c.a${j}{height:anchor-size(--a${j} height)}`),
     `r-c{position:absolute;top:0;left:0;width:4px;container-type:size}`,
@@ -221,7 +223,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-l{position:absolute;right:4px;top:2px;font:12px monospace;color:#888}`,
       `r-f{background:#eef}`,
       `r-p>i{background:#06c}`,
-      `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;background:#000}`,
+      `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;vertical-align:top;background:#000}`,
       `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
       ...p.paragraphs.map((_, j) => `r-c.a${j}{left:${2 + 16 * j}px}`),
       `@container style(--w: 0px){r-x{background-color:#0a0}}`,
