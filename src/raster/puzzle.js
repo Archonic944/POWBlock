@@ -126,13 +126,16 @@ function plant(p, next) {
   const N = p.candidates, J = p.paragraphs.length;
   const order = Array.from({ length: N }, (_, i) => i + 1);
   for (let i = N - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
-  // Only the first paragraph's beacon must never fire on the unloaded page: without it
-  // no claim can complete. Its unloaded height, size + lines, is a loaded height only
-  // when no line fits beside the float at all.
-  const forbidden = residue(p, p.unloadedHeights[0]);
+  // No beacon may fire on the unloaded layout. Readers can be laid out before the
+  // float's shape image loads, and a beacon fired then would carry an unloaded height
+  // that could combine with loaded parts into a false claim. An offset that would fire
+  // on the unloaded height of its paragraph is never used, for decoys and plants
+  // alike, so both stay identically distributed.
+  const forbidden = p.unloadedHeights.map(h => residue(p, h));
+  const allowed = v => v.every((o, j) => o !== forbidden[j]);
   p.offsets = Array.from({ length: N + 1 }, () => []);
   for (let n = 1; n <= N; n++) {
-    let v; do v = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h)); while (v[0] === forbidden);
+    let v; do v = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h)); while (!allowed(v));
     p.offsets[n] = v;
   }
   p.planted = [];
@@ -143,7 +146,7 @@ function plant(p, next) {
     const { heights } = evaluateCandidate(p, p.cands[n - 1]);
     rememberHeights(p.heightPool, heights);
     const o = heights.map(h => residue(p, h));
-    if (o[0] === forbidden) continue;  // the first beacon would also fire unloaded
+    if (!allowed(o)) continue;  // a beacon would also fire on the unloaded layout
     p.offsets[n] = o;
     p.planted.push(n);
   }
@@ -218,8 +221,10 @@ export function candidateSvg(p, cand) {
 export function renderCandidate(p, n, beaconPrefix, show = false) {
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
   const th = ((p.cands[n - 1].thresholdByte + 0.5) / 255).toFixed(6);
-  const paragraphs = p.paragraphs.map((ws, j) => { let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`; return `<r-p class="a${j}">${lines}</r-p>`; }).join('');
-  const readers = p.paragraphs.map((_, j) => `<r-c class="a${j}"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
+  const paragraphs = p.paragraphs.map((ws, j) => { let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`; return `<r-p style="anchor-name:--a${n}-${j}">${lines}</r-p>`; }).join('');
+  // Anchor names are unique per candidate, so which paragraph a reader measures never
+  // depends on how an engine scopes a reused name to the containing block.
+  const readers = p.paragraphs.map((_, j) => `<r-c style="height:anchor-size(--a${n}-${j} height)"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
   // In show mode a fifth paragraph of dots traces the shape's right edge below the
   // readout paragraphs. It is laid out against the same float, so it costs no raster,
   // and it comes after the readout paragraphs so it cannot move them.
@@ -243,8 +248,12 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // font metrics, which Blink rounds differently per device scale factor, grow the line.
     `r-p>i{display:inline-block;height:1px;vertical-align:top}`,
     ...[...new Set(p.paragraphs.flat())].map(L => `r-p>i.w${L}{width:${L}px}`),
-    ...p.paragraphs.map((_, j) => `r-p.a${j}{anchor-name:--a${j}}r-c.a${j}{height:anchor-size(--a${j} height)}`),
-    `r-c{position:absolute;top:0;left:0;width:4px;container-type:size}`,
+    // left and right stay auto: Firefox lays out an abspos box again on every reflow of
+    // its containing block only when it needs a hypothetical (static) position
+    // (AbsoluteContainingBlock::FrameDependsOnContainer). Otherwise it keeps the
+    // anchor-size() it resolved before the float's shape image loaded. Only the
+    // reader's height is used, so its horizontal position does not matter.
+    `r-c{position:absolute;top:0;width:4px;container-type:size}`,
     `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px)}`,
     `r-x{width:1px;height:1px}`,
     `@container style(--w: 0px){r-x{background-image:var(--b)}}`,
@@ -258,7 +267,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-p>i{background:#06c}`,
       `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;vertical-align:top;background:#000}`,
       `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
-      ...p.paragraphs.map((_, j) => `r-c.a${j}{left:${2 + 16 * j}px}`),
+      ...p.paragraphs.map((_, j) => `r-c:nth-of-type(${j + 1}){margin-left:${2 + 16 * j}px}`),
       `@container style(--w: 0px){r-x{background-color:#0a0}}`,
     ] : []),
   ].join('\n');

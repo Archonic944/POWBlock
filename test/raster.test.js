@@ -53,8 +53,10 @@ test('the unloaded page can never complete a claim', () => {
   for (let i = 0; i < 20; i++) {
     const p = deriveParams(SECRET, `u${i}`, { candidates: 4, plantedCount: 1 });
     for (let n = 1; n <= p.candidates; n++) {
-      const fires = (p.unloadedHeights[0] * p.expand + p.offsets[n][0]) % p.period === 0;
-      assert.equal(fires, false, `first beacon of candidate ${n} fires unloaded`);
+      p.unloadedHeights.forEach((h, j) => {
+        const fires = (h * p.expand + p.offsets[n][j]) % p.period === 0;
+        assert.equal(fires, false, `beacon ${j} of candidate ${n} fires unloaded`);
+      });
     }
   }
 });
