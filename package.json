@@ -1,0 +1,16 @@
+{
+  "name": "csspow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Proof of work in pure CSS layout: nested flexbox chains, container queries, beacon readback",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/run-tests.js",
+    "bench": "node test/bench.js",
+    "bench:e2e": "node test/bench-e2e.js",
+    "serve": "node src/server.js"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}
