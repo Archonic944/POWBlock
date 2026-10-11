@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/run-tests.js",
+    "validate": "node test/validate.js 40",
     "bench": "node test/bench.js",
     "bench:e2e": "node test/bench-e2e.js",
     "serve": "node src/server.js"

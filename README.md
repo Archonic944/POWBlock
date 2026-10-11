@@ -8,22 +8,24 @@ server is Node.
 
 1. The server issues a page with a random nonce and N candidate subtrees. Each
    candidate is a chain of D nested flex rows.
-2. Each step is a size container. It reads the previous step's output with `cqw`,
-   computes its own width with `round()`, `mod()` and a secret per-depth constant,
-   and runs a flex-shrink with min-width freezing. Its third flex item's width is
-   the step output, read by the next step.
-3. A tail element reduces the final output mod P into a registered `--w`. A
-   container style query matches only when `--w` equals the server's target, and
-   only then sets `background-image: var(--b)`, where `--b` is the candidate's
-   beacon URL from its inline style.
-4. The beacon request is the answer. The server re-renders just that one
-   candidate in a warm headless Chromium and checks the readout.
-5. The page carries a meta refresh. It fires after the load event, which waits
-   for the beacon images, so all work is done before the browser moves on.
-   `/continue` grants a signed pass cookie once K hits have verified.
+2. Each step is a size container. It reads the previous output with `cqw`, computes
+   its width with `round()`, `mod()` and secret per-depth constants, and runs a
+   flex shrink with min-width freezing. Its first flex item's width is the step
+   output, read by the next step.
+3. A tail element computes a readout from the final output and the candidate's
+   offset into a registered `--w`. A container style query matches only when the
+   readout is 0, and then sets `background-image: var(--b)`, where `--b` is the
+   candidate's beacon URL.
+4. The server chose K candidates in advance and set their offsets so they hit. It
+   computed those chains with an exact model of Blink's layout arithmetic, so it
+   never runs a browser.
+5. The page carries a meta refresh, which fires after the load event. The load
+   event waits for the beacon images, so all layout is done before the browser
+   moves on. `/continue` grants a signed pass cookie once all K planted candidates
+   have been claimed.
 
-All parameters derive from HMAC(secret, nonce), so nothing but a small
-in-memory record per live challenge is stored.
+Every chain is exactly predictable. ANALYSIS.md explains why, and what that means
+for bots.
 
 ## Running
 
@@ -31,12 +33,12 @@ in-memory record per live challenge is stored.
 npm install
 npm run serve            # http://localhost:8080
 npm test                 # Chromium tests, client has JavaScript disabled
+npm run validate         # compare the model with Chromium on every step of 40 puzzles
 npm run bench            # layout cost by candidates and depth
 npm run bench:e2e        # time for a noscript client to pass
 ```
 
-Requires a Chromium for Playwright. The tests use the same browser for the
-client and the verifier.
+The server needs only Node. The tests need a Chromium for Playwright.
 
 ## Parameters
 
@@ -44,27 +46,26 @@ client and the verifier.
 | --- | --- | --- |
 | candidates | 600 | N, chains the client evaluates |
 | depth | 24 | D, nested steps per chain |
-| expectedHits | 13 | N / P, average hits per challenge |
-| required | 8 | K, verified hits needed to pass |
-| modulus | 2^20 | width state space, keeps chains from merging |
+| plantedCount | 8 | K, planted winners, all needed to pass |
+| modulus | 61440 | step widths live in [1024, 62464), below 2^16 px |
 | expand | 13 | multiplier on the rounded previous output |
+| period | 65536 | P, readout modulus |
 
 ## Measurements on the development container
 
 | Measure | Value |
 | --- | --- |
-| layout cost per step | about 65 µs |
-| default challenge, time to pass | about 2.2 s, including a 1 s refresh delay |
-| server verification per claim | about 8 ms |
-| chains sharing a final state | under 5% |
+| Chromium layout, default puzzle | about 1.1 s |
+| noscript client, time to pass | about 2.5 s, including a 1 s refresh delay |
+| server generation per puzzle | about 1.3 ms |
+| model solving a whole puzzle | about 19 ms |
 
 ## Known limitations
 
-- Only Chromium has been tested. Other engines use different subpixel units, so
-  they need their own verifier or a coarser rounding scheme.
-- Beacons fire as soon as each candidate is laid out, so a bot driving a real
-  browser can stop at its K-th hit. Requiring 8 hits from 13 expected keeps its
-  saving to roughly a third of the work.
-- Hit counts are Poisson. About 5% of challenges have fewer than K hits and are
-  reissued.
+- A bot with the model solves a puzzle about 60 times faster than Chromium. See
+  ANALYSIS.md.
+- Exactness is established for Chromium 141. Rerun `npm run validate` on new
+  releases. Firefox and Safari are not covered.
+- A bot driving a real browser can stop at its last planted hit, saving on average
+  1/(K+1) of the work.
 - Hidden background tabs may not run layout. That case is untested.

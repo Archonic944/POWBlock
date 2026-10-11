@@ -2,15 +2,10 @@
 // Usage: node test/bench-e2e.js [runs]
 import { chromium } from 'playwright';
 import { createPowServer } from '../src/server.js';
-import { BrowserVerifier } from '../src/verifier.js';
 
 const runs = Number(process.argv[2] ?? 5);
-const verifier = await new BrowserVerifier().start();
-let issued = 0, verifyMs = [];
-const server = createPowServer({ verifier, refreshDelaySec: 1, log: (kind, nonce, n, r) => {
-  if (kind === 'issued') issued++;
-  if (kind === 'claim') verifyMs.push(r.ms);
-} });
+let issued = 0;
+const server = createPowServer({ refreshDelaySec: 1, log: kind => { if (kind === 'issued') issued++; } });
 await new Promise(r => server.listen(0, r));
 const base = `http://localhost:${server.address().port}`;
 const browser = await chromium.launch();
@@ -28,5 +23,4 @@ times.sort((a, b) => a - b);
 console.log(`runs ${runs}, challenges issued ${issued} (extra ones are retries)`);
 console.log(`time to pass ms: median ${times[Math.floor(runs / 2)]}, min ${times[0]}, max ${times.at(-1)}`);
 console.log('  includes the 1 s meta refresh delay');
-console.log(`server verify ms per claim: median ${verifyMs.sort((a, b) => a - b)[Math.floor(verifyMs.length / 2)].toFixed(1)}`);
-await browser.close(); await verifier.stop(); server.close();
+await browser.close(); server.close();

@@ -1,13 +1,14 @@
 // Challenge server. The client needs no JavaScript: it loads the challenge page,
 // its layout engine fires a beacon for each winning candidate, and a meta refresh
-// sends it to /continue, which waits briefly for a verified beacon.
+// sends it to /continue. The server planted the winners itself (params.js) and can
+// evaluate any chain exactly (model.js), so it never runs a browser.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { deriveParams, newNonce } from './params.js';
 import { renderPage } from './render.js';
-import { BrowserVerifier } from './verifier.js';
+import { evaluate } from './model.js';
 
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
@@ -17,17 +18,14 @@ function parseCookies(header = '') {
 
 export function createPowServer({
   secret = crypto.randomBytes(32),
-  verifier,
   config = {},
   challengeTtlMs = 120_000,
   passTtlMs = 3_600_000,
   refreshDelaySec = 1,
-  continueGraceMs = 300,
-  continueWaitMs = 5_000,
-  maxFailedClaims = 2,
+  continueGraceMs = 500,
   log = () => {},
 } = {}) {
-  const challenges = new Map();  // nonce -> { issued, hits, failed, solved, waiters }
+  const challenges = new Map();  // nonce -> { params, planted, hits, seen, locked, solved, waiters }
 
   const sign = data => crypto.createHmac('sha256', secret).update(data).digest('base64url');
   const passCookie = () => {
@@ -62,8 +60,11 @@ export function createPowServer({
 
   function issueChallenge(req, res) {
     const nonce = newNonce();
-    challenges.set(nonce, { issued: Date.now(), hits: new Set(), seen: new Set(), pending: new Set(), failed: 0, solved: false, waiters: [] });
     const params = deriveParams(secret, nonce, config);
+    challenges.set(nonce, {
+      params, planted: new Set(params.planted), issued: Date.now(), hits: new Set(), seen: new Set(),
+      locked: false, solved: false, waiters: [],
+    });
     const html = renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` } });
     log('issued', nonce);
     send(req, res, 200, {
@@ -73,41 +74,39 @@ export function createPowServer({
     }, Buffer.from(html));
   }
 
-  async function handleBeacon(req, res, nonce, n, cookies) {
+  function handleBeacon(req, res, nonce, n, cookies) {
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = challenges.get(nonce);
-    if (!c || c.solved || cookies.pow_c !== nonce) return;
-    // An honest browser never sends a wrong claim, so a few failures lock the challenge.
-    // That caps the verification work an attacker can make the server do.
-    if (c.failed >= maxFailedClaims || c.seen.has(n)) return;
+    if (!c || c.solved || c.locked || cookies.pow_c !== nonce || c.seen.has(n)) return;
     c.seen.add(n);
-    const params = deriveParams(secret, nonce, config);
-    if (!(n >= 1 && n <= params.candidates)) { c.failed++; return; }
-    const check = verifier.check(params, n);
-    c.pending.add(check);
-    const result = await check.finally(() => c.pending.delete(check));
-    log('claim', nonce, n, result);
-    if (!result.ok) { c.failed++; return; }
-    c.hits.add(n);
-    if (c.hits.size >= params.required) markSolved(c);
+    if (c.planted.has(n)) {
+      c.hits.add(n);
+      log('claim', nonce, n);
+      if (c.hits.size === c.planted.size) markSolved(c);
+      return;
+    }
+    // Not planted. The browser fires a beacon for every candidate whose readout is 0,
+    // and an unplanted one can reach 0 by chance (probability 1/P). Such a claim is
+    // true and is ignored. Any false claim means the client is not a browser doing
+    // the work, so the challenge is locked; an honest browser never sends one.
+    const valid = n >= 1 && n <= c.params.candidates && evaluate(c.params, n, c.params.offsets[n]).w === 0;
+    if (valid) { log('chance-hit', nonce, n); return; }
+    c.locked = true;
+    log('false-claim', nonce, n);
   }
 
   // The meta refresh only fires after the page's load event, and the beacon images are
-  // part of that load, so by now every beacon has been sent. Wait briefly for stragglers
-  // in transit and for verifications in flight, then decide.
+  // part of that load, so by now every beacon has been sent. Wait briefly for any
+  // still in transit, then decide.
   async function handleContinue(req, res, nonce, cookies) {
     const c = challenges.get(nonce);
-    if (c && !c.solved && cookies.pow_c === nonce) {
-      const deadline = new Promise(r => setTimeout(r, continueWaitMs));
-      const drained = (async () => {
-        await new Promise(r => setTimeout(r, continueGraceMs));
-        while (c.pending.size && !c.solved) await Promise.allSettled([...c.pending]);
-      })();
-      await Promise.race([drained, deadline, new Promise(r => c.waiters.push(r))]);
+    if (c && !c.solved && !c.locked && cookies.pow_c === nonce) {
+      const grace = new Promise(r => setTimeout(r, continueGraceMs));
+      await Promise.race([grace, new Promise(r => c.waiters.push(r))]);
     }
     const solved = Boolean(c?.solved);
-    if (solved && cookies.pow_c === nonce) {
+    if (solved && !c.locked && cookies.pow_c === nonce) {
       challenges.delete(nonce);  // single use
       log('passed', nonce);
       return send(req, res, 303, { location: '/', 'set-cookie': [passCookie(), 'pow_c=; Path=/; Max-Age=0'] });
@@ -133,12 +132,11 @@ export function createPowServer({
 }
 
 // Run directly: node src/server.js [port]
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
-  const verifier = await new BrowserVerifier().start();
-  const server = createPowServer({ verifier, log: (...a) => console.log(new Date().toISOString(), ...a) });
+  const server = createPowServer({ log: (...a) => console.log(new Date().toISOString(), ...a) });
   server.listen(port, () => console.log(`CSS proof of work server on http://localhost:${port}`));
-  const shutdown = async () => { server.close(); await verifier.stop(); process.exit(0); };
+  const shutdown = () => { server.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
