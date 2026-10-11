@@ -28,13 +28,13 @@ const mod = (x, m) => ((x % m) + m) % m;
 const roundf = x => (x < 0 ? -Math.round(-x) : Math.round(x));
 const EXACT = 2 ** 24;
 
-function assertExact(x, what) {
-  if (!Number.isInteger(x) || Math.abs(x) >= EXACT) throw new Error(`inexact ${what}: ${x}`);
+function assertExact(x, what, strict) {
+  if (strict && (!Number.isInteger(x) || Math.abs(x) >= EXACT)) throw new Error(`inexact ${what}: ${x}`);
 }
 
 // One flex line in shrink mode. items: [{ base, min, shrink }] in whole px.
 // Returns the flexed sizes as raw LayoutUnits (1/64 px) and the number of freezes.
-export function flexShrinkRaw(widthPx, items) {
+export function flexShrinkRaw(widthPx, items, { strict = true } = {}) {
   const W = widthPx * 64;
   const n = items.length;
   const base = items.map(it => it.base * 64);
@@ -53,7 +53,7 @@ export function flexShrinkRaw(widthPx, items) {
   let totalWeighted = 0;  // double
   const weighted = i => {
     const w = f(shrink[i] * f(base[i] / 64));  // float * LayoutUnit -> float
-    assertExact(w, 'weighted shrink');
+    assertExact(w, 'weighted shrink', strict);
     return w;
   };
   for (let i = 0; i < n; i++) totalWeighted += weighted(i);
@@ -86,8 +86,8 @@ export function flexShrinkRaw(widthPx, items) {
       if (remaining < 0 && totalWeighted > 0 && shrink[i] !== 0) {
         const p1 = f(f(remaining / 64) * shrink[i]);   // LayoutUnit * float
         const p2 = f(p1 * f(base[i] / 64));             // float * LayoutUnit
-        assertExact(p1, 'free * shrink');
-        assertExact(p2, 'free * shrink * basis');
+        assertExact(p1, 'free * shrink', strict);
+        assertExact(p2, 'free * shrink * basis', strict);
         extra = p2 / totalWeighted;                      // float / double
       }
       child += roundf(f(f(extra) * 64));                 // FromFloatRound(float)

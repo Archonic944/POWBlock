@@ -25,7 +25,8 @@ server is Node.
    have been claimed.
 
 Every chain is exactly predictable. ANALYSIS.md explains why, and what that means
-for bots.
+for bots. ASYMMETRY.md analyzes whether any CSS primitive can deny bots a shortcut,
+and finds a path through text shaping rather than flexbox.
 
 ## Running
 

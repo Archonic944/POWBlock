@@ -1,1 +1,3 @@
 node_modules/
+experiments/fonts/out/
+experiments/fonts/.venv/
