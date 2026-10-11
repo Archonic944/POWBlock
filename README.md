@@ -64,8 +64,8 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| candidates | 8 | N, floats the client rasterizes |
-| plantedCount | 2 | K, planted winners, all needed to pass |
+| candidates | 24 | N, floats the client rasterizes |
+| plantedCount | 4 | K, planted winners, all needed to pass |
 | size | 512 | float size in px; work is size squared times rounds |
 | rounds | 8 | filter rounds per candidate |
 | paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
@@ -80,12 +80,15 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | native model per candidate, loop only | 11 to 13 ms |
 | native model per candidate, as the server runs it | about 35 ms, mostly process spawn |
 | server per decoy (threshold calibration) | about 8 ms |
-| server per puzzle, 8 candidates, 2 planted | about 0.15 s |
-| client per puzzle, 8 candidates | about 0.5 s |
-| noscript client, time to pass | about 2 s, including a 1 s refresh delay |
+| server per puzzle, 24 candidates, 4 planted | about 0.3 s |
+| client per puzzle, 24 candidates | about 1.3 s |
+| noscript client, time to pass | about 3 s, including a 1 s refresh delay |
 
-Server cost over client cost is about 2.9 at 8 candidates with 2 planted and
-about 7 at 60 candidates with 2 planted.
+At the defaults the client spends about 4.5 times what the server does. A bot
+that skips the work and guesses which candidates are planted succeeds 1 time in
+10,626, and every wrong guess locks the challenge, so rate-limit challenges per
+client. A bot that does the work can stop once it has found all 4 plants, which
+takes 20 of 24 evaluations on average.
 
 ## Known limitations
 
@@ -96,8 +99,8 @@ about 7 at 60 candidates with 2 planted.
 - Needs anchor positioning (Chrome 125 and later).
 - Readout line boxes use `vertical-align: top` so their height never depends on
   font metrics, which Blink rounds differently per device scale factor.
-- A bot driving a real browser can stop at its last planted hit, saving on
-  average 1/(K+1) of the work.
+- A bot can stop at its last planted hit, saving on average 1/(K+1) of the work.
+- The server does not rate-limit challenges itself; put it behind a limiter.
 - Hidden background tabs may not run layout. That case is untested.
 - The first puzzles after a server starts draw decoy offsets from a pool seeded
   with 32 reference candidates; the pool grows with every evaluation.

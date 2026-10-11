@@ -14,8 +14,8 @@ export function evaluateCandidate(p, cand) {
 }
 
 export const DEFAULTS = {
-  candidates: 8,
-  plantedCount: 2,
+  candidates: 24,
+  plantedCount: 4,
   size: 512,              // S: float size in px; work is S^2 * rounds
   rounds: 8,
   frame: 34,              // field frame width; offsets inside are -31..33
