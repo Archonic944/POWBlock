@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-13]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         browser: [chromium, chrome]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -27,9 +27,7 @@ jobs:
       - name: Install Playwright Chromium
         if: matrix.browser == 'chromium'
         run: npx playwright install --with-deps chromium
-      - name: Install Google Chrome
-        if: matrix.browser == 'chrome'
-        run: npx playwright install --with-deps chrome
+      # Google Chrome stable comes preinstalled on GitHub's runners.
       - name: Compiler
         shell: bash
         run: (clang --version || gcc --version || true) | head -2

@@ -3,6 +3,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+// CHROME_CHANNEL=chrome tests the installed Google Chrome, CHROME_PATH a given binary;
+// otherwise Playwright's bundled Chromium is used.
+const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
 import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate } from '../src/raster/puzzle.js';
 import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf } from '../src/raster/model.js';
 import { nativeBinary } from '../src/raster/native.js';
@@ -10,8 +13,7 @@ import { createPowServer, puzzles } from '../src/server.js';
 
 const SECRET = 'raster-test';
 let browser;
-// CHROME_CHANNEL=chrome tests the installed Google Chrome instead of Playwright's Chromium.
-before(async () => { browser = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {}); console.log(`browser ${browser.version()} on ${process.platform}-${process.arch}`); });
+before(async () => { browser = await chromium.launch(launchOptions()); console.log(`browser ${browser.version()} on ${process.platform}-${process.arch}`); });
 after(async () => { await browser.close(); });
 
 test('native evaluator agrees with the JavaScript model', () => {
@@ -34,7 +36,7 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
     const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
       { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
     const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
-    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], alphaOf(out, k * 4), `pixel ${k} of nonce m${i}`);
+    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], k % T === T - 1 ? 0 : alphaOf(out, k * 4), `pixel ${k} of nonce m${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);
     const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));

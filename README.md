@@ -89,8 +89,9 @@ about 7 at 60 candidates with 2 planted.
 
 ## Known limitations
 
-- Exactness is established for Chromium 141 on Linux at device pixel ratios 1,
-  1.25 and 2. Skia's CPU filter paths on Windows and macOS are untested. Rerun
+- Exactness is tested in CI on Linux, Windows and macOS, with Playwright's Chromium 141
+  and the installed Chrome stable, at device pixel ratios 1,
+  1.25 and 2. The workflow reruns weekly to catch new Chrome releases. Rerun
   `npm run validate` on new releases. Firefox and Safari are not supported.
 - Needs anchor positioning (Chrome 125 and later).
 - Readout line boxes use `vertical-align: top` so their height never depends on

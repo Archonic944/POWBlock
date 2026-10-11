@@ -175,8 +175,12 @@ export function candidateSvg(p, cand) {
   const frame = `<path fill="rgb(128,128,0)" fill-rule="evenodd" d="M0 0h${S}v${S}H0zM${F} ${F}h${S - 2 * F}v${S - 2 * F}H${F}z"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
     pat('c', cand.colorPat) + pat('f', cand.fieldPat) +
-    `<filter id="x" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chain}</filter></defs>` +
-    `<g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${frame}<rect width="${S}" height="${S}" fill="url(#c)" style="mix-blend-mode:plus-lighter"/></g></svg>`;
+    `<filter id="x" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chain}</filter>` +
+    // Blink up to at least 141 ignores the image's last column when it builds the shape,
+    // later versions do not. Clipping the column after the filter makes it transparent,
+    // so both agree; the clip does not change the filter's input.
+    `<clipPath id="k"><rect width="${S - 1}" height="${S}"/></clipPath></defs>` +
+    `<g clip-path="url(#k)"><g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${frame}<rect width="${S}" height="${S}" fill="url(#c)" style="mix-blend-mode:plus-lighter"/></g></g></svg>`;
 }
 
 // One candidate: a flow-root block holds the float and the stacked paragraphs. Each
