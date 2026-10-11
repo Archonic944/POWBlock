@@ -33,7 +33,7 @@ int main(void) {
   long N = (long)S * S;
   uint8_t *src = calloc(N * 4, 1), *a = calloc(N * 4, 1), *o = calloc(N * 4, 1);
   paint(&fp, src, S, 0, 2); paint(&cp, src, S, 2, 1);
-  for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { long i = ((long)y * S + x) * 4; if (x < F || y < F || x >= S - F || y >= S - F) { src[i] = 128; src[i + 1] = 128; } src[i + 3] = 255; }
+  for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { long i = ((long)y * S + x) * 4; if (x >= S - F || y >= S - F) { src[i] = 128; src[i + 1] = 128; } src[i + 3] = 255; }
   memcpy(a, src, N * 4);
   for (int r = 0; r < R; r++) {
     int last = r == R - 1;
@@ -50,14 +50,15 @@ int main(void) {
   }
   if (mode == 0) {
     int ppm = rd(); long hist[256] = {0}, total = 0;
-    for (int y = F; y < S - F; y++) for (int x = F; x < S - F; x++) { hist[a[((long)y * S + x) * 4 + 3]]++; total++; }
+    for (int y = 0; y < S - F; y++) for (int x = 0; x < S - F; x++) { hist[a[((long)y * S + x) * 4 + 3]]++; total++; }
     int t = 255; double mass = 0; while (t > 0 && (mass + hist[t]) * 1000000.0 <= (double)ppm * total) { mass += hist[t]; t--; }
     printf("%d\n", t); return 0;
   }
   int th = rd(), W = rd(), lines = rd(), J = rd();
   int *maxx = malloc(S * sizeof(int));
-  for (int y = 0; y < S; y++) { maxx[y] = -1; for (int x = 0; x < S - 1; x++) if (a[((long)y * S + x) * 4 + 3] > th) maxx[y] = x; }
-  int y = 0;
+  // Row 0 and the last column are clipped in the SVG; the probe line takes row 0.
+  for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0) continue; for (int x = 0; x < S - 1; x++) if (a[((long)y * S + x) * 4 + 3] > th) maxx[y] = x; }
+  int y = 1;
   for (int j = 0; j < J; j++) {
     int k = rd(), ws[16]; for (int q = 0; q < k; q++) ws[q] = rd();
     int y0 = y;

@@ -1,10 +1,12 @@
 // Exact model of the raster chain Chromium evaluates for a shape-outside SVG image.
 //
 // The SVG draws two periodic rect patterns composited with plus-lighter: red and
-// green come from the field pattern, blue from the color pattern. A frame of width
-// `frame` around the image overrides the field with (128, 128), a unit offset, so no
-// pixel's ancestry ever leaves the image and the value distribution does not depend
-// on the raster size. The filter then runs rounds of
+// green come from the field pattern, blue from the color pattern. Field values are
+// 128..159, so every displacement offset is 1..63 and never negative: engines round a
+// negative offset differently (WebKit computes int(k + 0.5), truncating toward zero).
+// A frame of width `frame` along the right and bottom edges overrides the field with
+// (128, 128), a unit offset, so no interior pixel's ancestry leaves the image and the
+// value distribution does not depend on the raster size. The filter then runs rounds of
 //   feDisplacementMap  (scale 510, nearest sampling): the pixel is fetched from
 //                      (x + 2R - 255, y + 2G - 255) of the previous result, where R, G
 //                      are the source's red and green; outside the image is transparent
@@ -41,7 +43,7 @@ export function sourcePixels(cand, size, frame) {
   const a = patternPixels(cand.fieldPat, size), b = patternPixels(cand.colorPat, size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const i = (y * size + x) * 4;
-    if (x < frame || y < frame || x >= size - frame || y >= size - frame) { a[i] = 128; a[i + 1] = 128; }
+    if (x >= size - frame || y >= size - frame) { a[i] = 128; a[i + 1] = 128; }
     a[i + 2] = b[i + 2];
   }
   return a;
@@ -82,19 +84,25 @@ export function runChain(src, S, matrices) {
 
 export const alphaOf = (out, i) => out[i + 3];
 
-// Rightmost included pixel per row, or -1. The last column is ignored, as Blink does.
+// Alpha of pixel k of the image the SVG draws: the chain's alpha, except row 0 and the
+// last column, which the SVG clips to transparent.
+export const shapeAlpha = (out, S, k) => k < S || k % S === S - 1 ? 0 : alphaOf(out, k * 4);
+
+// Rightmost included pixel per row, or -1. The SVG clips the last column and row 0, so
+// neither ever holds an included pixel.
 export function rightmost(out, S, thresholdByte) {
   const maxx = new Int32Array(S).fill(-1);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S - 1; x++) if (out[(y * S + x) * 4 + 3] > thresholdByte) maxx[y] = x;
+  for (let y = 1; y < S; y++) for (let x = 0; x < S - 1; x++) if (out[(y * S + x) * 4 + 3] > thresholdByte) maxx[y] = x;
   return maxx;
 }
 
 export const freeWidth = (maxx, S, W, y) => y >= S ? W : W - (maxx[y] >= 0 ? maxx[y] + 1 : 0);
 
-// Heights of consecutive paragraphs beside the float: paragraph j starts where j-1
-// ended and holds `lines` one pixel lines whose widths cycle through its list.
+// Heights of consecutive paragraphs beside the float: the probe line takes row 0, then
+// paragraph j starts where j-1 ended and holds `lines` one pixel lines whose widths
+// cycle through its list.
 export function paragraphHeights(maxx, S, W, paragraphs, lines) {
-  let y = 0;
+  let y = 1;
   return paragraphs.map(widths => {
     const y0 = y;
     for (let k = 0; k < lines; k++) {

@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
 import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, alphaOf, evaluateCandidate } from '../src/raster/model.js';
+import { sourcePixels, runChain, alphaOf, evaluateCandidate, shapeAlpha } from '../src/raster/model.js';
 
 const count = Number(process.argv[2] ?? 3);
 const browser = await chromium.launch(launchOptions());
@@ -20,7 +20,7 @@ for (let i = 0; i < count; i++) {
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg(small, cand)).toString('base64'), T });
   const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
-  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === (k % T === T - 1 ? 0 : alphaOf(out, k * 4))) exact++;
+  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === shapeAlpha(out, T, k)) exact++;
   // 2. Paragraph heights for every candidate on the real page, versus the model.
   await page.setContent(renderPage(p));
   await page.waitForTimeout(1500);

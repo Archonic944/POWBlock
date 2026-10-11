@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
 import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate } from '../src/raster/puzzle.js';
-import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf } from '../src/raster/model.js';
+import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, shapeAlpha } from '../src/raster/model.js';
 import { nativeBinary } from '../src/raster/native.js';
 import { createPowServer, puzzles } from '../src/server.js';
 
@@ -36,7 +36,7 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
     const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
       { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
     const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
-    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], k % T === T - 1 ? 0 : alphaOf(out, k * 4), `pixel ${k} of nonce m${i}`);
+    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(out, T, k), `pixel ${k} of nonce m${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);
     const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
@@ -49,16 +49,25 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
   await page.close();
 });
 
-test('the unloaded page can never complete a claim', () => {
-  for (let i = 0; i < 20; i++) {
-    const p = deriveParams(SECRET, `u${i}`, { candidates: 4, plantedCount: 1 });
-    for (let n = 1; n <= p.candidates; n++) {
-      p.unloadedHeights.forEach((h, j) => {
-        const fires = (h * p.expand + p.offsets[n][j]) % p.period === 0;
-        assert.equal(fires, false, `beacon ${j} of candidate ${n} fires unloaded`);
-      });
-    }
+test('no beacon fires on a layout made before the shape image loads', async () => {
+  const page = await browser.newPage();
+  for (let i = 0; i < 2; i++) {
+    const p = deriveParams(SECRET, `u${i}`);
+    const html = renderPage(p, { beaconPrefix: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=#' });
+    const read = () => page.evaluate(() => ({
+      probes: [...document.querySelectorAll('r-g')].map(g => g.getBoundingClientRect().height),
+      fired: [...document.querySelectorAll('r-x')].filter(x => getComputedStyle(x).backgroundImage !== 'none').length,
+    }));
+    // Without its shape the float is the plain box the browser lays out before the image loads.
+    await page.setContent(html.replace('</style>', 'r-f{shape-outside:none!important}</style>'));
+    const unloaded = await read();
+    assert.deepEqual(unloaded.probes, Array(p.candidates).fill(p.size + 1));
+    assert.equal(unloaded.fired, 0, `beacons fired before the shape loaded (nonce u${i})`);
+    await page.setContent(html);
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await read()).probes, Array(p.candidates).fill(1));
   }
+  await page.close();
 });
 
 async function startServer(opts = {}) {

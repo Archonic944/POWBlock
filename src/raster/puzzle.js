@@ -18,8 +18,8 @@ export const DEFAULTS = {
   plantedCount: 4,
   size: 512,              // S: float size in px; work is S^2 * rounds
   rounds: 8,
-  frame: 34,              // field frame width; offsets inside are -31..33
-  fieldLow: 112,
+  frame: 64,              // right and bottom frame width; offsets are 1..63, never negative
+  fieldLow: 128,
   fieldSpan: 32,
   tailMass: 0.003,        // per-candidate threshold: about 0.3% of interior pixels pass
   calibrationSize: 192,   // threshold read off a small run of the same chain, interior only
@@ -29,9 +29,7 @@ export const DEFAULTS = {
   linesPerParagraph: 24,
   referenceCount: 32,     // reference candidates whose heights decoy offsets are drawn from
   expand: 13,             // A: multiplier on each height
-  // P: modulus per paragraph beacon. It must not divide the float size, or the unloaded
-  // height of a paragraph (size + lines) would match its most common loaded height.
-  period: 17,
+  period: 17,             // P: modulus per paragraph beacon
 };
 
 function stream(secret, nonce, label) {
@@ -74,7 +72,7 @@ export function calibrate(p, cand) {
   const out = runChain(sourcePixels(cand, n, f), n, p.matrices);
   const hist = new Float64Array(256);
   let total = 0;
-  for (let y = f; y < n - f; y++) for (let x = f; x < n - f; x++) { hist[alphaOf(out, (y * n + x) * 4)]++; total++; }
+  for (let y = 0; y < n - f; y++) for (let x = 0; x < n - f; x++) { hist[alphaOf(out, (y * n + x) * 4)]++; total++; }
   let t = 255, mass = 0;
   while (t > 0 && mass + hist[t] <= p.tailMass * total) { mass += hist[t]; t--; }
   return t;  // included when alpha > t
@@ -109,9 +107,6 @@ export function deriveParams(secret, nonce, overrides = {}) {
   p.paragraphWidth = p.size + 100;
   p.matrices = sharedMatrices(secret, p.rounds);
   p.heightPool = heightPool(secret, p);
-  // Before the shape image loads the float is a plain box, no line fits beside it, so
-  // the first paragraph is pushed below the float and the others follow.
-  p.unloadedHeights = p.paragraphs.map((_, j) => (j === 0 ? p.size : 0) + p.linesPerParagraph);
   const next = stream(secret, nonce, 'raster');
   p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
   for (const c of p.cands) c.thresholdByte = calibrate(p, c);
@@ -126,31 +121,19 @@ function plant(p, next) {
   const N = p.candidates, J = p.paragraphs.length;
   const order = Array.from({ length: N }, (_, i) => i + 1);
   for (let i = N - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
-  // No beacon may fire on the unloaded layout. Readers can be laid out before the
-  // float's shape image loads, and a beacon fired then would carry an unloaded height
-  // that could combine with loaded parts into a false claim. An offset that would fire
-  // on the unloaded height of its paragraph is never used, for decoys and plants
-  // alike, so both stay identically distributed.
-  const forbidden = p.unloadedHeights.map(h => residue(p, h));
-  const allowed = v => v.every((o, j) => o !== forbidden[j]);
+  // Beacons never fire before the shape image loads (see the probe line in renderPage),
+  // so every offset is usable and planting cannot fail.
   p.offsets = Array.from({ length: N + 1 }, () => []);
-  for (let n = 1; n <= N; n++) {
-    let v; do v = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h)); while (!allowed(v));
-    p.offsets[n] = v;
-  }
+  for (let n = 1; n <= N; n++) p.offsets[n] = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h));
   p.planted = [];
   p.plantEvaluations = 0;
-  for (const n of order) {
-    if (p.planted.length === p.plantedCount) break;
+  for (const n of order.slice(0, p.plantedCount)) {
     p.plantEvaluations++;
     const { heights } = evaluateCandidate(p, p.cands[n - 1]);
     rememberHeights(p.heightPool, heights);
-    const o = heights.map(h => residue(p, h));
-    if (!allowed(o)) continue;  // a beacon would also fire on the unloaded layout
-    p.offsets[n] = o;
+    p.offsets[n] = heights.map(h => residue(p, h));
     p.planted.push(n);
   }
-  if (p.planted.length < p.plantedCount) throw new Error('could not plant enough candidates');
   p.planted.sort((a, b) => a - b);
 }
 
@@ -184,7 +167,7 @@ export function floodMap(p, cand) {
     out += flood(q.dx + r.x, q.dy + r.y, w, h, r.c, `m${++n}`); nodes.push(`m${n}`);
   }
   out += `<feMerge x="${q.dx}" y="${q.dy}" width="${q.w}" height="${q.h}" result="mc">${nodes.map(id => `<feMergeNode in="${id}"/>`).join('')}</feMerge>`;
-  out += `<feTile in="mc" x="${F}" y="${F}" width="${S - 2 * F}" height="${S - 2 * F}" result="mi"/>`;
+  out += `<feTile in="mc" x="0" y="0" width="${S - F}" height="${S - F}" result="mi"/>`;
   out += `<feMerge result="map"><feMergeNode in="mf"/><feMergeNode in="mi"/></feMerge>`;
   return out;
 }
@@ -204,14 +187,15 @@ export function candidateSvg(p, cand) {
     chain += `<feColorMatrix in="s${n}" type="matrix" values="${v.map(x => +x.toFixed(9)).join(' ')}"${last ? '' : ` result="s${n + 1}"`}/>`; n++;
   });
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;
-  const frame = `<path fill="rgb(128,128,0)" fill-rule="evenodd" d="M0 0h${S}v${S}H0zM${F} ${F}h${S - 2 * F}v${S - 2 * F}H${F}z"/>`;
+  const frame = `<path fill="rgb(128,128,0)" d="M${S - F} 0h${F}v${S}H0v${-F}h${S - F}z"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
     pat('c', cand.colorPat) + pat('f', cand.fieldPat) +
     `<filter id="x" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chain}</filter>` +
-    // Blink up to at least 141 ignores the image's last column when it builds the shape,
-    // later versions do not. Clipping the column after the filter makes it transparent,
-    // so both agree; the clip does not change the filter's input.
-    `<clipPath id="k"><rect width="${S - 1}" height="${S}"/></clipPath></defs>` +
+    // The clip, applied after the filter so it does not change the filter's input, makes
+    // two parts of the image transparent in every engine. The last column: Blink up to
+    // at least 141 ignores it when it builds the shape, later versions do not. Row 0:
+    // the probe line (renderPage) needs a row that is free once the shape has loaded.
+    `<clipPath id="k"><rect y="1" width="${S - 1}" height="${S - 1}"/></clipPath></defs>` +
     `<g clip-path="url(#k)"><g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${frame}<rect width="${S}" height="${S}" fill="url(#c)" style="mix-blend-mode:plus-lighter"/></g></g></svg>`;
 }
 
@@ -224,13 +208,13 @@ export function renderCandidate(p, n, beaconPrefix, show = false) {
   const paragraphs = p.paragraphs.map((ws, j) => { let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`; return `<r-p style="anchor-name:--a${n}-${j}">${lines}</r-p>`; }).join('');
   // Anchor names are unique per candidate, so which paragraph a reader measures never
   // depends on how an engine scopes a reused name to the containing block.
-  const readers = p.paragraphs.map((_, j) => `<r-c style="height:anchor-size(--a${n}-${j} height)"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
+  const readers = p.paragraphs.map((_, j) => `<r-c style="height:anchor-size(--a${n}-${j} height);width:anchor-size(--g${n} height)"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
   // In show mode a fifth paragraph of dots traces the shape's right edge below the
   // readout paragraphs. It is laid out against the same float, so it costs no raster,
   // and it comes after the readout paragraphs so it cannot move them.
   const trace = show ? `<r-v>${'<i></i><br>'.repeat(p.size)}</r-v>` : '';
   const label = show ? `<r-l>${n}</r-l>` : '';
-  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f>${paragraphs}${trace}</r-q>${readers}</r-k>`;
+  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f><r-g style="anchor-name:--g${n}"><i></i><br></r-g>${paragraphs}${trace}</r-q>${readers}</r-k>`;
 }
 
 export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser', show = false } = {}) {
@@ -239,8 +223,9 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
   const W = p.paragraphWidth, S = p.size;
   const css = [
     `@property --w{syntax:"<length>";inherits:false;initial-value:-1px}`,
+    `@property --g{syntax:"<length>";inherits:false;initial-value:-1px}`,
     `.pow{position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden}`,
-    `r-k,r-q,r-p,r-f,r-c,r-t,r-x{display:block}`,
+    `r-k,r-q,r-g,r-p,r-f,r-c,r-t,r-x{display:block}`,
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
     `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:var(--th)}`,
@@ -253,10 +238,17 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // (AbsoluteContainingBlock::FrameDependsOnContainer). Otherwise it keeps the
     // anchor-size() it resolved before the float's shape image loaded. Only the
     // reader's height is used, so its horizontal position does not matter.
-    `r-c{position:absolute;top:0;width:4px;container-type:size}`,
-    `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px)}`,
+    `r-c{position:absolute;top:0;container-type:size}`,
+    // The probe: one line of width S above the readout paragraphs. Row 0 of the shape is
+    // always transparent, so once the shape has loaded the line fits at row 0 and the
+    // probe is 1px tall. Before it loads the float is a plain S x S box that leaves only
+    // W - S beside it, the line goes below the float, and the probe is S + 1 tall. Each
+    // reader is as wide as the probe is tall, and a beacon needs that width to be 1px,
+    // so no beacon fires on a layout made before the shape loaded.
+    `r-g>i{display:inline-block;width:${S}px;height:1px;vertical-align:top}`,
+    `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px);--g:round(100cqw, 1px)}`,
     `r-x{width:1px;height:1px}`,
-    `@container style(--w: 0px){r-x{background-image:var(--b)}}`,
+    `@container style(--w: 0px) and style(--g: 1px){r-x{background-image:var(--b)}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
     ...(show ? [
       `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
@@ -268,7 +260,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;vertical-align:top;background:#000}`,
       `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
       ...p.paragraphs.map((_, j) => `r-c:nth-of-type(${j + 1}){margin-left:${2 + 16 * j}px}`),
-      `@container style(--w: 0px){r-x{background-color:#0a0}}`,
+      `@container style(--w: 0px) and style(--g: 1px){r-x{background-color:#0a0}}`,
     ] : []),
   ].join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +

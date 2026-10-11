@@ -2,7 +2,7 @@
 // raster match the model? Usage: node experiments/engine-probe.mjs [chromium|firefox|webkit ...]
 import * as pw from 'playwright';
 import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, alphaOf } from '../src/raster/model.js';
+import { sourcePixels, runChain, alphaOf, shapeAlpha } from '../src/raster/model.js';
 
 const probes = {
   'style query on registered length': `<style>@property --w{syntax:"<length>";inherits:false;initial-value:-1px}
@@ -36,7 +36,7 @@ for (const name of which) {
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
   const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
   let exact = 0, near = 0, nonzero = 0;
-  for (let k = 0; k < T * T; k++) { const want = k % T === T - 1 ? 0 : alphaOf(out, k * 4), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; if (a) nonzero++; }
+  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; if (a) nonzero++; }
   console.log(`pixels exact ${exact}/${T * T}, within 2: ${near}, nonzero alpha ${nonzero}`);
   await browser.close();
 }
