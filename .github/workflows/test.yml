@@ -1,0 +1,37 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'   # weekly, to catch new Chrome releases
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-13]
+        browser: [chromium, chrome]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CHROME_CHANNEL: ${{ matrix.browser == 'chrome' && 'chrome' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright Chromium
+        if: matrix.browser == 'chromium'
+        run: npx playwright install --with-deps chromium
+      - name: Install Google Chrome
+        if: matrix.browser == 'chrome'
+        run: npx playwright install --with-deps chrome
+      - name: Compiler
+        shell: bash
+        run: (clang --version || gcc --version || true) | head -2
+      - run: npm test
+      - run: npm run validate

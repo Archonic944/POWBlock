@@ -10,11 +10,13 @@ let binary = null;
 export function nativeBinary() {
   if (binary !== null) return binary || null;
   const src = fileURLToPath(new URL('./eval.c', import.meta.url));
-  const out = path.join(os.tmpdir(), `csspow-raster-eval-${fs.statSync(src).mtimeMs | 0}`);
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const out = path.join(os.tmpdir(), `csspow-raster-eval-${fs.statSync(src).mtimeMs | 0}${exe}`);
   if (!fs.existsSync(out)) {
-    for (const cc of ['clang', 'gcc', 'cc']) {
-      const r = spawnSync(cc, ['-O3', '-march=native', '-o', out, src], { stdio: 'ignore' });
-      if (r.status === 0) break;
+    // -march=native is rejected by some compilers (Apple clang on arm64), so retry without it.
+    build: for (const cc of ['clang', 'gcc', 'cc']) for (const flags of [['-O3', '-march=native'], ['-O3']]) {
+      const r = spawnSync(cc, [...flags, '-o', out, src], { stdio: 'ignore' });
+      if (r.status === 0 && fs.existsSync(out)) break build;
     }
   }
   binary = fs.existsSync(out) ? out : '';

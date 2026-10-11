@@ -6,7 +6,7 @@ import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js'
 import { sourcePixels, runChain, alphaOf, evaluateCandidate } from '../src/raster/model.js';
 
 const count = Number(process.argv[2] ?? 3);
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
 const page = await browser.newPage();
 let allOk = true;
 for (let i = 0; i < count; i++) {

@@ -10,7 +10,8 @@ import { createPowServer, puzzles } from '../src/server.js';
 
 const SECRET = 'raster-test';
 let browser;
-before(async () => { browser = await chromium.launch(); });
+// CHROME_CHANNEL=chrome tests the installed Google Chrome instead of Playwright's Chromium.
+before(async () => { browser = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {}); console.log(`browser ${browser.version()} on ${process.platform}-${process.arch}`); });
 after(async () => { await browser.close(); });
 
 test('native evaluator agrees with the JavaScript model', () => {
