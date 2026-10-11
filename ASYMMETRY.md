@@ -153,28 +153,50 @@ Result: 63 distinct widths over 64 start values, spread over about 1,000 px, abo
 a bot can test whether any plausible readout cancels a candidate's offset and
 thereby identify planted candidates without computing anything.
 
-## Part 4. What a bot can do about it
+## Part 4. What a bot can do about it, measured
 
-The bot's best evaluator is no longer "run the flex formula". It must simulate
-the rewriting system, which is a one-dimensional cellular automaton: the
-sequential pass is a synchronous second-order automaton in skewed coordinates.
+An earlier draft of this section claimed the gap "narrows to a small constant" for
+wide-context rules. That was wrong. The measurements below replace it.
 
-- **Two cell states**: bit-parallel simulation handles 64 cells per word
-  operation, hundreds of times faster than HarfBuzz. Binary rules are out.
-- **Many states, random permutation tables**: each cell update is a table lookup,
-  about 2 to 5 ns, against HarfBuzz's 45 to 70 ns of coverage checks, class
-  matching and buffer edits. rho is about 1/10 to 1/20.
-- **Wide contexts and many states**: when the rule table is too large to
-  tabulate, the bot's simulator must match contexts the way HarfBuzz does, and the
-  gap narrows to a small constant.
-- **Algebraic shortcuts**: linear rules (XOR) have closed forms; chaotic nonlinear
-  rules have no known shortcut, and predicting general cellular automata is
-  P-complete. This is where "probable" enters: the claim rests on the absence of
-  a known algorithm, as hash proof of work's does.
+HarfBuzz finds the rule that applies at a position by scanning the lookup's
+subtables, so its cost per cell grows with the rule count, while a bot does one
+table lookup per cell whatever the rule. Native sequential simulation of a
+4-state, 3-neighbor rule runs at 2.8 ns per cell update, latency bound on the
+dependency between neighboring cells (`bot-native.c`). HarfBuzz per cell update:
 
-So the honest estimate for a shaping-based puzzle is rho between 1/20 and 1/3,
-against 1/1000 for the flex chain and about 1/1,000,000 for arithmetic compiled
-into CSS. That is parity-class.
+| Rule design (`fonts/rule-designs.py`, `sparse.py`, `alternating.py`) | HarfBuzz ns | edge vs 2.8 ns |
+| --- | --- | --- |
+| 2 states, 4 rules, forward passes | 51 | 18x, and bit-parallel attacks make it far worse |
+| 4 states, 8 sparse rules, forward passes | 79 | 28x |
+| 4 states, 8 sparse rules, alternating directions | 127 | 45x |
+| 4 states, full permutation, 48 rules | 282 | 100x |
+| 4 to 256 states, class-based format 2 | 123 to 221 | 44x to 79x |
+
+Alternating forward and right-to-left passes (GSUB type 8) stop a bot from
+pipelining passes along a wavefront, so the sequential 2.8 ns is the right
+comparison there. A 2-state rule lets a bot use parallel prefix tricks within a
+pass, so its 18x is a floor, not an estimate.
+
+Single-pass work does better. Class-pair kerning costs HarfBuzz 16 ns per glyph
+against 2.3 ns for a bot (`fonts/kerning.py`, `bot-kern.c`), about 7x. But one
+pass over text is work proportional to bytes downloaded, and any variation
+mechanism cheaper than downloading text (alternates, variation axes, expansion
+through multiple substitution) is a fixed function of a short context that a bot
+precomputes. Iteration is what forces long-range dependence, and iteration costs
+HarfBuzz 50 ns or more per cell.
+
+So the floor for substitution fonts is roughly 20x against a bot that writes a
+native simulator, 45x for a design that also blocks parallel tricks, and about 1x
+against a bot that simply links HarfBuzz. The flex chain, after removing its style
+machinery (`percent-probe.js` shows the layout-time version is exact), would sit
+near 70x. Nothing measured reaches 5x.
+
+The only CSS-reachable mechanism at parity is the engine itself: a chain whose
+exact emulation would require reimplementing a large, quirky part of Blink, so
+that the practical bot runs headless Chromium and pays what the user pays. That is
+an engineering barrier rather than a mathematical one, it is only as strong as the
+emulation effort it demands, and it trades against cross-version and cross-platform
+determinism for honest users.
 
 ## Part 5. What the puzzle would look like
 
