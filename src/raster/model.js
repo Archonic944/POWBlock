@@ -9,11 +9,15 @@
 //                      (x + 2R - 255, y + 2G - 255) of the previous result, where R, G
 //                      are the source's red and green; outside the image is transparent
 //   feBlend difference with the source: v = |moved - source| per channel, alpha 255
-//   feColorMatrix      3x3 block with entries in thirds, bias n/255, alpha (0 0 0 0 1):
-//                      v = clamp(round-half-up(sum e_ij k_j + bias)); thirds never tie
-// and the last matrix sets alpha to the mean of its three inputs. Every value is an
-// 8-bit integer at every step, and the only float operations in Skia produce values
-// that are never within rounding distance of a tie, so this integer model is exact.
+//   feColorMatrix      3x3 block with entries in halves, bias (n + 1/4)/255, alpha
+//                      (0 0 0 0 1): v = clamp(round-half-up(sum e_ij k_j + n + 1/4));
+//                      a sum of halves plus a quarter is never within 1/4 of a tie
+// and the last matrix sets alpha to round-half-up((red + green) / 2 + 1/4). Every value
+// is an 8-bit integer at every step; Skia's float arithmetic and Firefox's 1/128 fixed
+// point both land on the same integer because no result is near a rounding boundary,
+// so this integer model is exact for both engines. The displacement map is rebuilt
+// from feFlood primitives in the SVG (see puzzle.js); it equals the source's red and
+// green channels, so the model reads them from the source.
 //
 // Readout: Blink's raster shape includes a pixel when alpha * 255 > threshold * 255,
 // and ignores the image's last column. A one pixel tall line of width L beside a left
@@ -43,7 +47,11 @@ export function sourcePixels(cand, size, frame) {
   return a;
 }
 
-// Returns the final image with alpha = round-half-up of the mean of the last blend output.
+// round-half-up(T / 2 + 1/4) clamped to 0..255, for an integer T.
+export const matrixValue = T => T < 0 ? 0 : T >= 510 ? 255 : Math.floor((2 * T + 3) / 4);
+
+// Returns the final image with alpha = round-half-up((red + green) / 2 + 1/4) of the
+// last blend output.
 export function runChain(src, S, matrices) {
   let cur = new Uint8Array(src);
   matrices.forEach((m, round) => {
@@ -54,17 +62,18 @@ export function runChain(src, S, matrices) {
       const sx = x + 2 * src[i] - 255, sy = y + 2 * src[i + 1] - 255;
       if (sx >= 0 && sx < S && sy >= 0 && sy < S) { const j = (sy * S + sx) * 4; out[i] = cur[j]; out[i + 1] = cur[j + 1]; out[i + 2] = cur[j + 2]; }
     }
-    // Entries times 3 are integers; T = 3 * (sum of entry * value) + 3 * bias is exact, and
-    // the result is round-half-up(T / 3) clamped to 0..255.
-    const e = m.map(v => Math.round(v * 3));
-    const b0 = 3 * Math.round(m[4] * 255), b1 = 3 * Math.round(m[9] * 255), b2 = 3 * Math.round(m[14] * 255);
-    const fin = T => T <= 0 ? 0 : T >= 765 ? 255 : Math.floor((2 * T + 3) / 6);
+    // Entries times 2 are integers and the bias is n + 1/4 in 255ths, so with
+    // T = 2 * (sum of entry * value) + 2 * n the exact result is T / 2 + 1/4, and
+    // round-half-up of that is floor((2 * T + 3) / 4), clamped to 0..255.
+    const e = m.map(v => Math.round(v * 2));
+    const bias = k => 2 * Math.floor(m[k] * 255);
+    const b0 = bias(4), b1 = bias(9), b2 = bias(14);
     for (let i = 0; i < S * S * 4; i += 4) {
       const r0 = Math.abs(out[i] - src[i]), g0 = Math.abs(out[i + 1] - src[i + 1]), bb = Math.abs(out[i + 2] - src[i + 2]);
-      out[i] = fin(e[0] * r0 + e[1] * g0 + e[2] * bb + b0);
-      out[i + 1] = fin(e[5] * r0 + e[6] * g0 + e[7] * bb + b1);
-      out[i + 2] = fin(e[10] * r0 + e[11] * g0 + e[12] * bb + b2);
-      out[i + 3] = last ? Math.floor((r0 + g0 + bb) / 3 + 0.5) : 255;
+      out[i] = matrixValue(e[0] * r0 + e[1] * g0 + e[2] * bb + b0);
+      out[i + 1] = matrixValue(e[5] * r0 + e[6] * g0 + e[7] * bb + b1);
+      out[i + 2] = matrixValue(e[10] * r0 + e[11] * g0 + e[12] * bb + b2);
+      out[i + 3] = last ? matrixValue(r0 + g0) : 255;
     }
     cur = out;
   });

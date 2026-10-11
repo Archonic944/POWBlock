@@ -1,7 +1,8 @@
 // Native evaluator for the raster puzzle: the same integer model as model.js.
 // Reads one job from stdin as whitespace separated integers:
 //   size frame rounds
-//   for each round: 9 entries times 3 (row-major 3x3), then 3 biases (0..255 scale, signed)
+//   for each round: 9 entries times 2 (row-major 3x3), then 3 biases (integer part n of
+//   the bias n + 1/4 in 255ths, signed)
 //   color pattern: w h dx dy bgB nrects, then nrects x (x y w h B)
 //   field pattern: w h dx dy bgR bgG nrects, then nrects x (x y w h R G)
 //   mode: 0 = calibrate (then: tailMass_ppm), 1 = heights (then: threshold W lines J, then J x (k, k widths))
@@ -24,7 +25,7 @@ static void paint(const Pat *p, uint8_t *img, int S, int ch0, int nch) {
 int main(void) {
   int S = rd(), F = rd(), R = rd();
   int e[64][9], b[64][3];
-  for (int r = 0; r < R; r++) { for (int k = 0; k < 9; k++) e[r][k] = rd(); for (int k = 0; k < 3; k++) b[r][k] = 3 * rd(); }
+  for (int r = 0; r < R; r++) { for (int k = 0; k < 9; k++) e[r][k] = rd(); for (int k = 0; k < 3; k++) b[r][k] = 2 * rd(); }
   Pat cp, fp;
   cp.w = rd(); cp.h = rd(); cp.dx = rd(); cp.dy = rd(); cp.bg[0] = rd(); cp.n = rd(); for (int k = 0; k < cp.n; k++) { Rect *q = &cp.r[k]; q->x = rd(); q->y = rd(); q->w = rd(); q->h = rd(); q->c[0] = rd(); }
   fp.w = rd(); fp.h = rd(); fp.dx = rd(); fp.dy = rd(); fp.bg[0] = rd(); fp.bg[1] = rd(); fp.n = rd(); for (int k = 0; k < fp.n; k++) { Rect *q = &fp.r[k]; q->x = rd(); q->y = rd(); q->w = rd(); q->h = rd(); q->c[0] = rd(); q->c[1] = rd(); }
@@ -41,9 +42,9 @@ int main(void) {
       int mv[3] = {0, 0, 0};
       if (sx >= 0 && sx < S && sy >= 0 && sy < S) { long j = ((long)sy * S + sx) * 4; mv[0] = a[j]; mv[1] = a[j + 1]; mv[2] = a[j + 2]; }
       int d0 = abs(mv[0] - src[i]), d1 = abs(mv[1] - src[i + 1]), d2 = abs(mv[2] - src[i + 2]);
-      for (int c = 0; c < 3; c++) { int T = e[r][c * 3] * d0 + e[r][c * 3 + 1] * d1 + e[r][c * 3 + 2] * d2 + b[r][c]; o[i + c] = T <= 0 ? 0 : T >= 765 ? 255 : (uint8_t)((2 * T + 3) / 6); }
-      o[i + 3] = last ? (uint8_t)((d0 + d1 + d2 + 1) / 3 + ((d0 + d1 + d2) % 3 == 2 ? 0 : 0)) : 255;
-      if (last) { int s = d0 + d1 + d2; o[i + 3] = (uint8_t)((2 * s + 3) / 6); }
+      // T = 2 * (sum of entry * value) + 2 * n; the value is round-half-up(T / 2 + 1/4).
+      for (int c = 0; c < 3; c++) { int T = e[r][c * 3] * d0 + e[r][c * 3 + 1] * d1 + e[r][c * 3 + 2] * d2 + b[r][c]; o[i + c] = T < 0 ? 0 : T >= 510 ? 255 : (uint8_t)((2 * T + 3) / 4); }
+      o[i + 3] = last ? (uint8_t)((2 * (d0 + d1) + 3) / 4) : 255;
     }
     uint8_t *t = a; a = o; o = t;
   }
