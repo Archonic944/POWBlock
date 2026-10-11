@@ -76,29 +76,35 @@ export function calibrate(p, cand) {
   return t;  // included when alpha > t
 }
 
-// Decoy offsets must look exactly like planted ones. A planted offset is a function of
-// a height, and heights are far from uniform mod P, so decoys draw their offsets from
-// heights sampled from reference candidates, computed once per secret and cached.
-const references = new Map();
-export function referenceHeights(secret, p) {
+// Decoy offsets must look exactly like planted ones. A planted offset vector is a
+// function of one candidate's four heights, which are far from uniform mod P and
+// correlated with each other, so decoys draw a whole height vector from a pool of
+// evaluated candidates. The pool is seeded once per secret and grows with every
+// evaluation the server performs, so decoy vectors do not repeat from a small set.
+const pools = new Map();
+export function heightPool(secret, p) {
   const key = `${secret}:${p.size}:${p.rounds}:${p.frame}:${p.tailMass}:${p.paragraphs.join('|')}:${p.linesPerParagraph}`;
-  if (references.has(key)) return references.get(key);
+  if (pools.has(key)) return pools.get(key);
   const next = stream(secret, '', 'reference');
-  const samples = p.paragraphs.map(() => []);
+  const pool = [];
   for (let k = 0; k < p.referenceCount; k++) {
     const c = candidateSpec(p, next);
     c.thresholdByte = calibrate(p, c);
-    evaluateCandidate(p, c).heights.forEach((h, j) => samples[j].push(h));
+    pool.push(evaluateCandidate(p, c).heights);
   }
-  references.set(key, samples);
-  return samples;
+  pools.set(key, pool);
+  return pool;
+}
+const POOL_CAP = 20000;
+export function rememberHeights(pool, heights) {
+  if (pool.length < POOL_CAP) pool.push(heights); else pool[Math.floor(Math.random() * POOL_CAP)] = heights;
 }
 
 export function deriveParams(secret, nonce, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce };
   p.paragraphWidth = p.size + 100;
   p.matrices = sharedMatrices(secret, p.rounds);
-  p.heightSamples = referenceHeights(secret, p);
+  p.heightPool = heightPool(secret, p);
   // Before the shape image loads the float is a plain box, no line fits beside it, so
   // the first paragraph is pushed below the float and the others follow.
   p.unloadedHeights = p.paragraphs.map((_, j) => (j === 0 ? p.size : 0) + p.linesPerParagraph);
@@ -121,10 +127,9 @@ function plant(p, next) {
   // when no line fits beside the float at all.
   const forbidden = residue(p, p.unloadedHeights[0]);
   p.offsets = Array.from({ length: N + 1 }, () => []);
-  for (let n = 1; n <= N; n++) for (let j = 0; j < J; j++) {
-    const samples = p.heightSamples[j];
-    let o; do o = residue(p, samples[next(samples.length)]); while (j === 0 && o === forbidden);
-    p.offsets[n][j] = o;
+  for (let n = 1; n <= N; n++) {
+    let v; do v = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h)); while (v[0] === forbidden);
+    p.offsets[n] = v;
   }
   p.planted = [];
   p.plantEvaluations = 0;
@@ -132,6 +137,7 @@ function plant(p, next) {
     if (p.planted.length === p.plantedCount) break;
     p.plantEvaluations++;
     const { heights } = evaluateCandidate(p, p.cands[n - 1]);
+    rememberHeights(p.heightPool, heights);
     const o = heights.map(h => residue(p, h));
     if (o[0] === forbidden) continue;  // the first beacon would also fire unloaded
     p.offsets[n] = o;
@@ -144,6 +150,7 @@ function plant(p, next) {
 // Which beacons candidate n fires once loaded, as a list of booleans.
 export function beacons(p, n) {
   const { heights } = evaluateCandidate(p, p.cands[n - 1]);
+  rememberHeights(p.heightPool, heights);
   return heights.map((h, j) => mod(h * p.expand + p.offsets[n][j], p.period) === 0);
 }
 export const hits = (p, n) => beacons(p, n).every(Boolean);
