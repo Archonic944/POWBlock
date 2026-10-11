@@ -27,6 +27,7 @@ export const DEFAULTS = {
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
   paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
   linesPerParagraph: 24,
+  referenceCount: 32,     // reference candidates whose heights decoy offsets are drawn from
   expand: 13,             // A: multiplier on each height
   // P: modulus per paragraph beacon. It must not divide the float size, or the unloaded
   // height of a paragraph (size + lines) would match its most common loaded height.
@@ -75,10 +76,29 @@ export function calibrate(p, cand) {
   return t;  // included when alpha > t
 }
 
+// Decoy offsets must look exactly like planted ones. A planted offset is a function of
+// a height, and heights are far from uniform mod P, so decoys draw their offsets from
+// heights sampled from reference candidates, computed once per secret and cached.
+const references = new Map();
+export function referenceHeights(secret, p) {
+  const key = `${secret}:${p.size}:${p.rounds}:${p.frame}:${p.tailMass}:${p.paragraphs.join('|')}:${p.linesPerParagraph}`;
+  if (references.has(key)) return references.get(key);
+  const next = stream(secret, '', 'reference');
+  const samples = p.paragraphs.map(() => []);
+  for (let k = 0; k < p.referenceCount; k++) {
+    const c = candidateSpec(p, next);
+    c.thresholdByte = calibrate(p, c);
+    evaluateCandidate(p, c).heights.forEach((h, j) => samples[j].push(h));
+  }
+  references.set(key, samples);
+  return samples;
+}
+
 export function deriveParams(secret, nonce, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce };
   p.paragraphWidth = p.size + 100;
   p.matrices = sharedMatrices(secret, p.rounds);
+  p.heightSamples = referenceHeights(secret, p);
   // Before the shape image loads the float is a plain box, no line fits beside it, so
   // the first paragraph is pushed below the float and the others follow.
   p.unloadedHeights = p.paragraphs.map((_, j) => (j === 0 ? p.size : 0) + p.linesPerParagraph);
@@ -101,7 +121,11 @@ function plant(p, next) {
   // when no line fits beside the float at all.
   const forbidden = residue(p, p.unloadedHeights[0]);
   p.offsets = Array.from({ length: N + 1 }, () => []);
-  for (let n = 1; n <= N; n++) for (let j = 0; j < J; j++) { let o; do o = next(p.period); while (j === 0 && o === forbidden); p.offsets[n][j] = o; }
+  for (let n = 1; n <= N; n++) for (let j = 0; j < J; j++) {
+    const samples = p.heightSamples[j];
+    let o; do o = residue(p, samples[next(samples.length)]); while (j === 0 && o === forbidden);
+    p.offsets[n][j] = o;
+  }
   p.planted = [];
   p.plantEvaluations = 0;
   for (const n of order) {

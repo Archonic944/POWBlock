@@ -278,6 +278,14 @@ spend about 0.1 s with a persistent native process. The readout carries about 3.
 bits per paragraph, so each beacon uses a modulus of 17 and a complete chance claim
 has probability near one in 80,000.
 
+**Decoys.** Candidates are generated identically whether planted or not; only the
+offset differs. A planted offset is a function of a height, and heights are far
+from uniform mod 17 (the commonest residue of the first paragraph is 22 times as
+likely as the rarest), so uniform decoy offsets leaked: a bot ranking candidates by
+offset likelihood found every plant in 4.1 evaluations instead of 5.3
+(`raster-distinguisher.js`). Decoy offsets are now drawn from heights of reference
+candidates computed once per secret, which removes the leak: 5.4 against 5.3.
+
 **Still open.** Cross-platform determinism of Skia's CPU filter paths is untested
 here, as is Chrome on Windows and macOS. Anchor positioning limits the readout to
 Chrome 125 and later. The server's calibration run per candidate is most of its
