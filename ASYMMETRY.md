@@ -1,5 +1,9 @@
 # Is there a path to asymmetry?
 
+Parts 1 to 6 are the record of the flexbox and font approaches, whose code has
+since been removed from the repository; Part 7 describes the raster puzzle in
+`src/raster/`.
+
 The question: can a CSS puzzle be built so that a bot's best evaluator is not much
 faster than the browser's layout engine? Server cost is a separate matter and is
 already solved by planting winners (ANALYSIS.md). This document is about the
@@ -283,8 +287,11 @@ offset differs. A planted offset is a function of a height, and heights are far
 from uniform mod 17 (the commonest residue of the first paragraph is 22 times as
 likely as the rarest), so uniform decoy offsets leaked: a bot ranking candidates by
 offset likelihood found every plant in 4.1 evaluations instead of 5.3
-(`raster-distinguisher.js`). Decoy offsets are now drawn from heights of reference
-candidates computed once per secret, which removes the leak: 5.4 against 5.3.
+(`raster-distinguisher.js`). Decoy offsets are now whole height vectors drawn from
+a pool of evaluated candidates, seeded per secret and fed by every evaluation the
+server performs, so neither the marginal nor the joint distribution of the four
+offsets distinguishes a decoy: ranking by joint likelihood finds the plants in 4.9
+evaluations against 5.3 for random order, which is noise.
 
 **Still open.** Cross-platform determinism of Skia's CPU filter paths is untested
 here, as is Chrome on Windows and macOS. Anchor positioning limits the readout to

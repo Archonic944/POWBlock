@@ -1,60 +1,43 @@
 # csspow
 
 Proof of work for clients with JavaScript disabled. The work is done by the
-browser's layout engine, the result leaves the page as an image request, and the
-server is Node.
+browser's rendering engine, the answer leaves the page as an image request, and
+the server is plain Node.
 
-## How it works
+## The puzzle
 
-1. The server issues a page with a random nonce and N candidate subtrees. Each
-   candidate is a chain of D nested flex rows.
-2. Each step is a size container. It reads the previous output with `cqw`, computes
-   its width with `round()`, `mod()` and secret per-depth constants, and runs a
-   flex shrink with min-width freezing. Its first flex item's width is the step
-   output, read by the next step.
-3. A tail element computes a readout from the final output and the candidate's
-   offset into a registered `--w`. A container style query matches only when the
-   readout is 0, and then sets `background-image: var(--b)`, where `--b` is the
-   candidate's beacon URL.
-4. The server chose K candidates in advance and set their offsets so they hit. It
-   computed those chains with an exact model of Blink's layout arithmetic, so it
-   never runs a browser.
-5. The page carries a meta refresh, which fires after the load event. The load
-   event waits for the beacon images, so all layout is done before the browser
-   moves on. `/continue` grants a signed pass cookie once all K planted candidates
-   have been claimed.
+The server hands the browser a page of N candidates. Each candidate is a float
+whose `shape-outside` is a small SVG image, and the browser has to find out how
+tall each of four short paragraphs becomes when its lines wrap around that float.
 
-Every chain is exactly predictable. ANALYSIS.md explains why, and what that means
-for bots. ASYMMETRY.md analyzes whether any CSS primitive can deny bots a shortcut.
-The flex chain gives a bot a shortcut of roughly 70 times; the raster puzzle below
-brings that down to about 5.
+1. **The image.** The SVG draws a 512 by 512 source from two rectangle patterns
+   and pushes it through 8 rounds of SVG filters: a displacement map that moves
+   each pixel by an amount read from other pixels, a difference blend against
+   the source, and a color matrix. Source and matrices derive from the server's
+   secret and the nonce, so every candidate is unique and the output is chaotic.
+   Blink rasterizes the image with Skia to find the float's shape, so the browser
+   must run the whole chain.
+2. **The measurement.** The shape's alpha is thresholded. Lines of a paragraph
+   beside the float can only start on rows where the shape leaves enough free
+   width, so the paragraph height depends on the rightmost opaque pixel of every
+   row. Four stacked paragraphs with different line widths give four heights.
+3. **The answer.** An absolutely positioned sibling takes each paragraph's height
+   through `anchor-size()`, a child reads it with `cqh`, CSS adds a per-candidate
+   offset and reduces mod 17, and a container style query matches only on 0.
+   The match sets `background-image` to `/pow/<nonce>/<n>-<j>.gif`. That request
+   is the answer; the browser does not know it answered anything.
+4. **The trapdoor.** K of the N candidates are planted: the server ran the chain
+   itself with an exact model of Skia's arithmetic and chose their offsets so all
+   four beacons fire. The other candidates carry offsets drawn from the heights of
+   other real candidates, so they look identical, and the server never evaluates
+   them beyond a cheap threshold calibration. A beacon from an unplanted
+   candidate that the model says is wrong locks the challenge.
+5. **The pass.** A meta refresh fires after the load event, which waits for the
+   beacon images, so the work is done before the browser moves on. `/continue`
+   grants a signed pass cookie once all K planted candidates have been claimed.
 
-## The raster puzzle
-
-`PUZZLE=raster npm run serve` runs the second puzzle, in `src/raster/`. Its work is
-done by Skia rather than by layout: each candidate is a float whose `shape-outside`
-is an SVG image, and the SVG's filter runs eight rounds of a displacement map, a
-difference blend against the source and a color matrix over a 512 pixel square.
-Blink rasterizes it to find the float's shape, so the browser must execute the
-whole chain, and the only shortcut left to a bot is a memory gather it cannot avoid.
-
-The shape then decides where one pixel tall lines land beside the float. Four short
-paragraphs stacked beside it have heights that depend on rows throughout the image.
-Each height is read back by an absolutely positioned container sized with
-`anchor-size()`, a style query turns it into a beacon, and a candidate counts as
-claimed only when all four beacons arrive. The server plants winners with an exact
-integer model of the chain (`model.js`, with a native build in `eval.c`), validated
-pixel for pixel and height for height against Chromium 141.
-
-| Measure, 512 px, 8 rounds, 24 candidates, 3 planted | Value |
-| --- | --- |
-| Chromium raster per candidate | about 60 ms |
-| native model per candidate, loop only | 11 to 13 ms |
-| native model per candidate, as the server runs it | about 35 ms, mostly process spawn |
-| server per puzzle | about 0.3 s |
-| client raster per puzzle | about 1.4 s |
-| noscript client, time to pass | about 2.5 s, including a 1 s refresh delay |
-
+ASYMMETRY.md records why flexbox and text shaping could not deny a bot a shortcut
+and how the raster puzzle gets the bot's edge down to about 5 times.
 
 ## Running
 
@@ -63,45 +46,57 @@ npm install
 npm run serve            # http://localhost:8080
                          # add ?show to the URL to watch the puzzle render
 npm test                 # Chromium tests, client has JavaScript disabled
-npm run validate         # compare the model with Chromium on every step of 40 puzzles
-npm run bench            # layout cost by candidates and depth
-npm run bench:e2e        # time for a noscript client to pass
+npm run validate         # compare the model with Chromium on 10 puzzles
 ```
 
-The server needs only Node. The tests need a Chromium for Playwright.
+The server needs only Node, and a C compiler for the native evaluator in
+`src/raster/eval.c` (it falls back to JavaScript). The tests need Chromium for
+Playwright.
+
+Open the page with JavaScript disabled to try it. In show mode each tile is one
+candidate: blue bars are the readout paragraphs wrapping around the float, black
+dots trace the rest of the shape's edge, and a box turns green when a beacon fires.
 
 ## Parameters
 
+Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
+`config` option.
+
 | Name | Default | Meaning |
 | --- | --- | --- |
-| candidates | 600 | N, chains the client evaluates |
-| depth | 24 | D, nested steps per chain |
-| plantedCount | 8 | K, planted winners, all needed to pass |
-| modulus | 61440 | step widths live in [1024, 62464), below 2^16 px |
-| expand | 13 | multiplier on the rounded previous output |
-| period | 65536 | P, readout modulus |
+| candidates | 8 | N, floats the client rasterizes |
+| plantedCount | 2 | K, planted winners, all needed to pass |
+| size | 512 | float size in px; work is size squared times rounds |
+| rounds | 8 | filter rounds per candidate |
+| paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
+| period | 17 | modulus of the readout; must not divide the size |
+| tailMass | 0.003 | share of pixels above the per-candidate threshold |
 
 ## Measurements on the development container
 
 | Measure | Value |
 | --- | --- |
-| Chromium layout, default puzzle | about 1.1 s |
-| noscript client, time to pass | about 2.5 s, including a 1 s refresh delay |
-| server generation per puzzle | about 1.3 ms |
-| model solving a whole puzzle | about 19 ms |
+| Chromium raster per candidate | about 60 ms |
+| native model per candidate, loop only | 11 to 13 ms |
+| native model per candidate, as the server runs it | about 35 ms, mostly process spawn |
+| server per decoy (threshold calibration) | about 8 ms |
+| server per puzzle, 8 candidates, 2 planted | about 0.15 s |
+| client per puzzle, 8 candidates | about 0.5 s |
+| noscript client, time to pass | about 2 s, including a 1 s refresh delay |
+
+Server cost over client cost is about 2.9 at 8 candidates with 2 planted and
+about 7 at 60 candidates with 2 planted.
 
 ## Known limitations
 
+- Exactness is established for Chromium 141 on Linux at device pixel ratios 1,
+  1.25 and 2. Skia's CPU filter paths on Windows and macOS are untested. Rerun
+  `npm run validate` on new releases. Firefox and Safari are not supported.
+- Needs anchor positioning (Chrome 125 and later).
 - Readout line boxes use `vertical-align: top` so their height never depends on
-  font metrics, which Blink rounds differently per device scale factor. Without
-  it a Retina or zoomed display computed different heights and never passed.
-
-- A bot with the model solves a puzzle about 60 times faster than Chromium. See
-  ANALYSIS.md.
-- Exactness is established for Chromium 141. Rerun `npm run validate` on new
-  releases. Firefox and Safari are not covered.
-- A bot driving a real browser can stop at its last planted hit, saving on average
-  1/(K+1) of the work.
+  font metrics, which Blink rounds differently per device scale factor.
+- A bot driving a real browser can stop at its last planted hit, saving on
+  average 1/(K+1) of the work.
 - Hidden background tabs may not run layout. That case is untested.
-- The raster puzzle needs anchor positioning (Chrome 125 and later) and has only been
-  checked on Chromium on Linux; Skia's CPU paths on other platforms are untested.
+- The first puzzles after a server starts draw decoy offsets from a pool seeded
+  with 32 reference candidates; the pool grows with every evaluation.

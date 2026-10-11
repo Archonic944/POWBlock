@@ -1,16 +1,15 @@
 // Challenge server. The client needs no JavaScript: it loads the challenge page,
-// its layout engine fires a beacon for each winning candidate, and a meta refresh
-// sends it to /continue. The server planted the winners itself (params.js) and can
-// evaluate any chain exactly (model.js), so it never runs a browser.
+// its rendering engine fires beacons for each winning candidate, and a meta refresh
+// sends it to /continue. The server planted the winners itself (raster/puzzle.js)
+// with an exact model of the raster (raster/model.js), so it never runs a browser.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { newNonce } from './params.js';
-import { puzzle as flexPuzzle } from './flex-puzzle.js';
 import { puzzle as rasterPuzzle } from './raster/puzzle.js';
 
-export const puzzles = { flex: flexPuzzle, raster: rasterPuzzle };
+export const puzzles = { raster: rasterPuzzle };
+const newNonce = () => crypto.randomBytes(9).toString('base64url');
 
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
@@ -21,7 +20,7 @@ function parseCookies(header = '') {
 export function createPowServer({
   secret = crypto.randomBytes(32),
   config = {},
-  puzzle = flexPuzzle,
+  puzzle = rasterPuzzle,
   challengeTtlMs = 120_000,
   passTtlMs = 3_600_000,
   refreshDelaySec = 1,
@@ -146,7 +145,7 @@ export function createPowServer({
 // Run directly: node src/server.js [port]
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
-  const which = process.env.PUZZLE ?? 'flex';
+  const which = process.env.PUZZLE ?? 'raster';
   const server = createPowServer({ puzzle: puzzles[which], log: (...a) => console.log(new Date().toISOString(), ...a) });
   server.listen(port, () => console.log(`CSS proof of work server (${which}) on http://localhost:${port}`));
   const shutdown = () => { server.close(); process.exit(0); };
