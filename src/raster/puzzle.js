@@ -182,15 +182,20 @@ export function candidateSvg(p, cand) {
 // One candidate: a flow-root block holds the float and the stacked paragraphs. Each
 // paragraph is an anchor; a sibling absolutely positioned container takes its height
 // from anchor-size(), a child reads that with cqh, and a style query fires the beacon.
-export function renderCandidate(p, n, beaconPrefix) {
+export function renderCandidate(p, n, beaconPrefix, show = false) {
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
   const th = ((p.cands[n - 1].thresholdByte + 0.5) / 255).toFixed(6);
   const paragraphs = p.paragraphs.map((ws, j) => { let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`; return `<r-p class="a${j}">${lines}</r-p>`; }).join('');
   const readers = p.paragraphs.map((_, j) => `<r-c class="a${j}"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
-  return `<r-k style="--s:url('${svg}');--th:${th}"><r-q><r-f></r-f>${paragraphs}</r-q>${readers}</r-k>`;
+  // In show mode a fifth paragraph of dots traces the shape's right edge below the
+  // readout paragraphs. It is laid out against the same float, so it costs no raster,
+  // and it comes after the readout paragraphs so it cannot move them.
+  const trace = show ? `<r-v>${'<i></i><br>'.repeat(p.size)}</r-v>` : '';
+  const label = show ? `<r-l>${n}</r-l>` : '';
+  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f>${paragraphs}${trace}</r-q>${readers}</r-k>`;
 }
 
-export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser' } = {}) {
+export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser', show = false } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
   const W = p.paragraphWidth, S = p.size;
@@ -209,12 +214,25 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `r-x{width:1px;height:1px}`,
     `@container style(--w: 0px){r-x{background-image:var(--b)}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
+    ...(show ? [
+      `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
+      `body{max-width:none}`,
+      `r-k{border:1px solid #888;background:#fff}`,
+      `r-l{position:absolute;right:4px;top:2px;font:12px monospace;color:#888}`,
+      `r-f{background:#eef}`,
+      `r-p>i{background:#06c}`,
+      `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;background:#000}`,
+      `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
+      ...p.paragraphs.map((_, j) => `r-c.a${j}{left:${2 + 16 * j}px}`),
+      `@container style(--w: 0px){r-x{background-color:#0a0}}`,
+    ] : []),
   ].join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +
     `<title>${title}</title><style>\n${css}\n</style></head><body><h1>${title}</h1>` +
     `<p>This page does a short amount of rendering work in your browser. It needs no JavaScript and continues automatically.</p>` +
     `<p><a href="${refresh ? refresh.url : '#'}">Continue</a></p>` +
-    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix)).join('')}</div></body></html>`;
+    (show ? `<p>Each tile is one candidate. Blue bars are the four readout paragraphs wrapping around the float, black dots trace the rest of the shape's edge, and a box turns green when that paragraph's beacon fires.</p>` : '') +
+    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show)).join('')}</div></body></html>`;
 }
 
 export const puzzle = { deriveParams, renderPage, hits, beacons, parts: p => p.paragraphs.length };

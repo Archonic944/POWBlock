@@ -61,14 +61,14 @@ export function createPowServer({
     res.end(payload);
   }
 
-  function issueChallenge(req, res) {
+  function issueChallenge(req, res, show = false) {
     const nonce = newNonce();
     const params = puzzle.deriveParams(secret, nonce, config);
     challenges.set(nonce, {
       params, planted: new Set(params.planted), issued: Date.now(), hits: new Set(), seen: new Set(),
       parts: new Map(), locked: false, solved: false, waiters: [],
     });
-    const html = puzzle.renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` } });
+    const html = puzzle.renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` }, show });
     log('issued', nonce);
     send(req, res, 200, {
       'content-type': 'text/html; charset=utf-8',
@@ -135,7 +135,7 @@ export function createPowServer({
     if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), beacon[3] === undefined ? 0 : Number(beacon[3]), cookies);
     if (url.pathname === '/continue') return void handleContinue(req, res, url.searchParams.get('c'), cookies);
     if (url.pathname === '/favicon.ico') return send(req, res, 404, {}, null);
-    if (!hasPass(cookies)) return issueChallenge(req, res);
+    if (!hasPass(cookies)) return issueChallenge(req, res, url.searchParams.has("show"));
     send(req, res, 200, { 'content-type': 'text/html; charset=utf-8' },
       Buffer.from('<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p>'));
   });
