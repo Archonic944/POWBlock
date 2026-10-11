@@ -1,0 +1,56 @@
+name: engines
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * 1'   # weekly, to catch new browser releases
+
+jobs:
+  firefox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Locate the preinstalled Firefox
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) p=$(readlink -f "$(command -v firefox)") ;;
+            macOS) p=/Applications/Firefox.app/Contents/MacOS/firefox ;;
+            Windows) p="C:/Program Files/Mozilla Firefox/firefox.exe" ;;
+          esac
+          "$p" --version
+          echo "FIREFOX_PATH=$p" >> "$GITHUB_ENV"
+      - name: Stage pixels
+        if: always()
+        run: node experiments/stage-probe.mjs ff
+      - name: Heights, beacons and noscript pass
+        if: always()
+        run: node experiments/engine-validate.mjs ff 1 2
+
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo safaridriver --enable
+      - name: Stage pixels
+        if: always()
+        run: node experiments/stage-probe.mjs safari
+      - name: Heights, beacons and noscript pass
+        if: always()
+        run: node experiments/engine-validate.mjs safari

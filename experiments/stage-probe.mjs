@@ -61,12 +61,13 @@ for (const name of which) {
     let bad = 0, maxd = 0, ex = []; const hist = {};
     for (let i = 0; i < T * T * 4; i++) { if (i % 4 === 3) continue; const d = got[i] - want[i]; if (d) { bad++; maxd = Math.max(maxd, Math.abs(d)); hist[d] = (hist[d] || 0) + 1; if (ex.length < 3) ex.push(`(${(i >> 2) % T},${(i >> 2) / T | 0},c${i % 4}: got ${got[i]} want ${want[i]})`); } }
     const top = Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([d, c]) => `${d}:${c}`).join(' ');
-    if (process.env.DETAIL && model[n][0] === process.env.DETAIL) {
+    if (bad) {
       const alpha = {}, pairs = {}, perC = [0, 0, 0];
       for (let i = 0; i < T * T * 4; i += 4) { alpha[got[i + 3]] = (alpha[got[i + 3]] || 0) + 1; for (let c = 0; c < 3; c++) if (got[i + c] !== want[i + c]) { perC[c]++; const k = `${want[i + c]}->${got[i + c]}`; pairs[k] = (pairs[k] || 0) + 1; } }
-      console.log('alpha', alpha, 'per channel', perC, 'value pairs', Object.entries(pairs).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => `${k}:${v}`).join(' '));
+      console.log('  alpha', alpha, 'per channel', perC, 'value pairs', Object.entries(pairs).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => `${k}:${v}`).join(' '));
     }
     console.log(`${model[n][0].padEnd(12)} channels differing ${bad}/${T * T * 3}${bad ? ` max ${maxd} diffs ${top} ${ex.join(' ')}` : ''}`);
+    if (bad) process.exitCode = 1;
   }
   // Alpha of the full chain at 128 px.
   const got = await readSvg(page, candidateSvg({ ...p, size: T }, cand), T);
@@ -74,5 +75,6 @@ for (const name of which) {
   let exact = 0, near = 0;
   for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; }
   console.log(`full chain   alpha exact ${exact}/${T * T}, within 2: ${near}`);
+  if (exact !== T * T) process.exitCode = 1;
   await page.close(); await browser.close();
 }
