@@ -1,0 +1,117 @@
+// Raster puzzle tests. Chromium is the client (JavaScript disabled on the page); the
+// harness uses JavaScript only to read layout results.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate } from '../src/raster/puzzle.js';
+import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf } from '../src/raster/model.js';
+import { nativeBinary } from '../src/raster/native.js';
+import { createPowServer, puzzles } from '../src/server.js';
+
+const SECRET = 'raster-test';
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser.close(); });
+
+test('native evaluator agrees with the JavaScript model', () => {
+  assert.ok(nativeBinary(), 'a C compiler is needed for the native evaluator');
+  for (let i = 0; i < 2; i++) {
+    const p = deriveParams(SECRET, `n${i}`), q = deriveParams(SECRET, `n${i}`, { useJs: true });
+    assert.deepEqual(p.planted, q.planted);
+    p.cands.forEach((c, k) => {
+      assert.equal(c.thresholdByte, q.cands[k].thresholdByte);
+      assert.deepEqual(evaluateCandidate(p, c).heights, evaluateJs(q, q.cands[k]).heights);
+    });
+  }
+});
+
+test('model matches Chromium: every pixel at 128 px and every paragraph height at full size', async () => {
+  const page = await browser.newPage();
+  for (let i = 0; i < 2; i++) {
+    const p = deriveParams(SECRET, `m${i}`);
+    const T = 128, cand = p.cands[0];
+    const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
+      { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
+    const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
+    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], alphaOf(out, k * 4), `pixel ${k} of nonce m${i}`);
+    await page.setContent(renderPage(p));
+    await page.waitForTimeout(1500);
+    const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
+    p.cands.forEach((c, n) => assert.deepEqual(blink[n], evaluateCandidate(p, c).heights, `heights of candidate ${n + 1} of nonce m${i}`));
+    // The beacons Chromium would fire are exactly the planted candidates' (plus chance hits).
+    const fired = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-x')].map(x => getComputedStyle(x).backgroundImage !== 'none')));
+    p.cands.forEach((_, n) => assert.deepEqual(fired[n], beacons(p, n + 1), `beacons of candidate ${n + 1} of nonce m${i}`));
+    for (const n of p.planted) assert.ok(hits(p, n));
+  }
+  await page.close();
+});
+
+test('the unloaded page can never complete a claim', () => {
+  for (let i = 0; i < 20; i++) {
+    const p = deriveParams(SECRET, `u${i}`, { candidates: 4, plantedCount: 1 });
+    for (let n = 1; n <= p.candidates; n++) {
+      const fires = (p.unloadedHeights[0] * p.expand + p.offsets[n][0]) % p.period === 0;
+      assert.equal(fires, false, `first beacon of candidate ${n} fires unloaded`);
+    }
+  }
+});
+
+async function startServer(opts = {}) {
+  const events = [];
+  const server = createPowServer({ puzzle: puzzles.raster, secret: SECRET, log: (...a) => events.push(a), ...opts });
+  await new Promise(r => server.listen(0, r));
+  return { server, events, base: `http://localhost:${server.address().port}` };
+}
+
+test('noscript client passes the raster challenge', async () => {
+  const { server, events, base } = await startServer({ config: { candidates: 12, plantedCount: 2 } });
+  try {
+    const ctx = await browser.newContext({ javaScriptEnabled: false });
+    const page = await ctx.newPage();
+    const t0 = Date.now();
+    await page.goto(base + '/');
+    let title = '';
+    while (Date.now() - t0 < 60_000) { title = await page.title().catch(() => ''); if (title === 'Welcome') break; await page.waitForTimeout(100); }
+    assert.equal(title, 'Welcome');
+    assert.equal(events.filter(e => e[0] === 'issued').length, 1, 'passed on the first challenge');
+    console.log(`passed in ${Date.now() - t0} ms`);
+    await ctx.close();
+  } finally {
+    server.close();
+  }
+});
+
+// Scripted client for claim semantics.
+async function fetchChallenge(base) {
+  const res = await fetch(base + '/', { redirect: 'manual' });
+  const cookie = res.headers.get('set-cookie').split(';')[0];
+  await res.text();
+  const nonce = cookie.split('=')[1];
+  return { nonce, cookie, params: deriveParams(SECRET, nonce) };
+}
+const beacon = (base, nonce, n, j, cookie) => fetch(`${base}/pow/${nonce}/${n}-${j}.gif`, { headers: { cookie } }).then(r => r.arrayBuffer());
+const cont = (base, nonce, cookie) => fetch(`${base}/continue?c=${nonce}`, { headers: { cookie }, redirect: 'manual' });
+const passed = res => /pow_pass=/.test(res.headers.get('set-cookie') ?? '');
+
+test('a claim needs every beacon of a candidate, and a false complete claim locks', async () => {
+  const { server, base } = await startServer({ continueGraceMs: 50 });
+  try {
+    const a = await fetchChallenge(base);
+    const J = a.params.paragraphs.length;
+    // All but one beacon of every planted candidate: no claim completes.
+    for (const n of a.params.planted) for (let j = 0; j < J - 1; j++) await beacon(base, a.nonce, n, j, a.cookie);
+    assert.equal(passed(await cont(base, a.nonce, a.cookie)), false, 'partial beacons must not count');
+
+    const b = await fetchChallenge(base);
+    for (const n of b.params.planted) for (let j = 0; j < J; j++) await beacon(base, b.nonce, n, j, b.cookie);
+    assert.equal(passed(await cont(base, b.nonce, b.cookie)), true, 'all beacons of all planted candidates pass');
+
+    const c = await fetchChallenge(base);
+    const unplanted = Array.from({ length: c.params.candidates }, (_, i) => i + 1).find(n => !c.params.planted.includes(n) && !hits(c.params, n));
+    for (let j = 0; j < J; j++) await beacon(base, c.nonce, unplanted, j, c.cookie);
+    for (const n of c.params.planted) for (let j = 0; j < J; j++) await beacon(base, c.nonce, n, j, c.cookie);
+    assert.equal(passed(await cont(base, c.nonce, c.cookie)), false, 'a complete false claim locks the challenge');
+  } finally {
+    server.close();
+  }
+});

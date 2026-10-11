@@ -5,7 +5,7 @@
   "description": "Proof of work in pure CSS layout: nested flexbox chains, container queries, beacon readback",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/run-tests.js",
+    "test": "node --test --test-concurrency=1 test/run-tests.js test/raster.test.js",
     "validate": "node test/validate.js 40",
     "bench": "node test/bench.js",
     "bench:e2e": "node test/bench-e2e.js",

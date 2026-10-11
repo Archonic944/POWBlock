@@ -6,9 +6,11 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { deriveParams, newNonce } from './params.js';
-import { renderPage } from './render.js';
-import { evaluate } from './model.js';
+import { newNonce } from './params.js';
+import { puzzle as flexPuzzle } from './flex-puzzle.js';
+import { puzzle as rasterPuzzle } from './raster/puzzle.js';
+
+export const puzzles = { flex: flexPuzzle, raster: rasterPuzzle };
 
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
@@ -19,6 +21,7 @@ function parseCookies(header = '') {
 export function createPowServer({
   secret = crypto.randomBytes(32),
   config = {},
+  puzzle = flexPuzzle,
   challengeTtlMs = 120_000,
   passTtlMs = 3_600_000,
   refreshDelaySec = 1,
@@ -60,12 +63,12 @@ export function createPowServer({
 
   function issueChallenge(req, res) {
     const nonce = newNonce();
-    const params = deriveParams(secret, nonce, config);
+    const params = puzzle.deriveParams(secret, nonce, config);
     challenges.set(nonce, {
       params, planted: new Set(params.planted), issued: Date.now(), hits: new Set(), seen: new Set(),
-      locked: false, solved: false, waiters: [],
+      parts: new Map(), locked: false, solved: false, waiters: [],
     });
-    const html = renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` } });
+    const html = puzzle.renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` } });
     log('issued', nonce);
     send(req, res, 200, {
       'content-type': 'text/html; charset=utf-8',
@@ -74,11 +77,20 @@ export function createPowServer({
     }, Buffer.from(html));
   }
 
-  function handleBeacon(req, res, nonce, n, cookies) {
+  // A puzzle may split a candidate's claim into several beacons (one per readout part);
+  // the candidate is claimed once every part has arrived.
+  function handleBeacon(req, res, nonce, n, part, cookies) {
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = challenges.get(nonce);
     if (!c || c.solved || c.locked || cookies.pow_c !== nonce || c.seen.has(n)) return;
+    const total = puzzle.parts ? puzzle.parts(c.params) : 1;
+    if (total > 1) {
+      if (!(part >= 0 && part < total)) return;
+      const got = c.parts.get(n) ?? new Set();
+      got.add(part); c.parts.set(n, got);
+      if (got.size < total) return;
+    }
     c.seen.add(n);
     if (c.planted.has(n)) {
       c.hits.add(n);
@@ -86,11 +98,11 @@ export function createPowServer({
       if (c.hits.size === c.planted.size) markSolved(c);
       return;
     }
-    // Not planted. The browser fires a beacon for every candidate whose readout is 0,
-    // and an unplanted one can reach 0 by chance (probability 1/P). Such a claim is
-    // true and is ignored. Any false claim means the client is not a browser doing
-    // the work, so the challenge is locked; an honest browser never sends one.
-    const valid = n >= 1 && n <= c.params.candidates && evaluate(c.params, n, c.params.offsets[n]).w === 0;
+    // Not planted. The browser fires beacons for every candidate whose readout matches,
+    // and an unplanted one can match by chance. Such a claim is true and is ignored. Any
+    // false claim means the client is not a browser doing the work, so the challenge is
+    // locked; an honest browser never sends one.
+    const valid = n >= 1 && n <= c.params.candidates && puzzle.hits(c.params, n);
     if (valid) { log('chance-hit', nonce, n); return; }
     c.locked = true;
     log('false-claim', nonce, n);
@@ -119,8 +131,8 @@ export function createPowServer({
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://local');
     const cookies = parseCookies(req.headers.cookie);
-    const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)\.gif$/);
-    if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), cookies);
+    const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)(?:-(\d+))?\.gif$/);
+    if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), beacon[3] === undefined ? 0 : Number(beacon[3]), cookies);
     if (url.pathname === '/continue') return void handleContinue(req, res, url.searchParams.get('c'), cookies);
     if (url.pathname === '/favicon.ico') return send(req, res, 404, {}, null);
     if (!hasPass(cookies)) return issueChallenge(req, res);
@@ -134,8 +146,9 @@ export function createPowServer({
 // Run directly: node src/server.js [port]
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
-  const server = createPowServer({ log: (...a) => console.log(new Date().toISOString(), ...a) });
-  server.listen(port, () => console.log(`CSS proof of work server on http://localhost:${port}`));
+  const which = process.env.PUZZLE ?? 'flex';
+  const server = createPowServer({ puzzle: puzzles[which], log: (...a) => console.log(new Date().toISOString(), ...a) });
+  server.listen(port, () => console.log(`CSS proof of work server (${which}) on http://localhost:${port}`));
   const shutdown = () => { server.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

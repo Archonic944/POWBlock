@@ -223,10 +223,71 @@ determinism for honest users.
 - Serving a 200 KB font per challenge is a bandwidth cost that the flex chain
   does not have. Smaller fonts with more glyphs per step trade the other way.
 
+## Part 7. The raster path, measured at about 5x
+
+The one engine kernel that escapes the interpreter gap is Skia's SVG filter
+pipeline, reachable from CSS through `shape-outside: url(svg)`: Blink rasterizes the
+image at the float's size, thresholds its alpha, and the result decides where line
+boxes land. Per pixel and stage, measured in the shape raster (`shape-stages.js`):
+
+| Stage | Skia ns/px | a bot's cost | why |
+| --- | --- | --- | --- |
+| feDisplacementMap, field from the source | 10.6 | 3 to 4 ns | a data-dependent gather, memory bound for both |
+| feColorMatrix | 1.65 | about 0.5 ns | SIMD float in Skia, int16 SIMD for a bot |
+| feBlend, any mode | 4.3 to 7.5 | about 0.3 ns | two-input plumbing, not arithmetic |
+| feComponentTransfer | 3.0 | about 0.4 ns | lookup |
+| feGaussianBlur | 9.4 | about 1 ns | linear anyway |
+| feMorphology | 47 | about 0.3 ns | scalar in Skia |
+| feConvolveMatrix | 179 | about 0.4 ns | scalar in Skia |
+
+A chain rooted in a generated source such as feTurbulence is cached across
+rasters and costs nothing after the first; the chain must be rooted in the drawn
+element. Skia does not memoize intermediate results, so a stage may reference an
+earlier result only once, except for leaves; `in2="SourceGraphic"` is free.
+
+The puzzle in `src/raster/` runs 8 rounds of displacement, difference blend and
+color matrix over 512 x 512 pixels. Chromium spends about 60 ms per candidate, 27
+ns per pixel and round; the native model (`bot-chain2.c`, clang -O3) needs 5.1 to
+6.4 ns per pixel and round, 11 to 13 ms per candidate. That is an edge of 4.6 to
+5.5, with the gather as the bot's dominant cost.
+
+**Exactness.** Every intermediate is an 8-bit image. The displacement offset is
+2k - 255 whole pixels and nearest sampling sits half a pixel from any boundary;
+the blend is |a - b|; the matrix entries are thirds with biases in 255ths, so a
+value is never within rounding distance of a tie. The last matrix writes alpha as
+the mean of its inputs, because Skia fuses adjacent color matrices into one float
+computation and a separate final matrix would skip a quantization. The source is
+two rect patterns with coprime periods composited with plus-lighter, with a frame
+of unit offsets so no pixel's ancestry leaves the image. Validated on Chromium 141:
+every pixel at 128 px, every paragraph height at 512 px, and every beacon.
+
+**Shortcuts found and answered.** A bot can compute one final pixel from its eight
+ancestors alone, and it only needs each row's rightmost included pixel, so it can
+scan rows from the right and stop. With about one included pixel per row the scan
+covers most of the row, and four stacked paragraphs make the readout depend on rows
+throughout the image, so the bot evaluates about 90% of the pixels. Blink
+rasterizes once per float, so a candidate gets exactly one float; a second float
+would double the client's cost and not the bot's. Blink ignores the image's last
+column, and a grid item would contain its floats, both of which the model and the
+layout account for.
+
+**Asymmetry.** It is linear: the server plants K winners with the model and
+calibrates a threshold per candidate on a small run. For 24 candidates and 3
+planted it spends about 0.3 s against the client's 1.4 s of rastering, and would
+spend about 0.1 s with a persistent native process. The readout carries about 3.5
+bits per paragraph, so each beacon uses a modulus of 17 and a complete chance claim
+has probability near one in 80,000.
+
+**Still open.** Cross-platform determinism of Skia's CPU filter paths is untested
+here, as is Chrome on Windows and macOS. Anchor positioning limits the readout to
+Chrome 125 and later. The server's calibration run per candidate is most of its
+cost and could be shared or shrunk.
+
 ## Verdict
 
 Flexbox has no path to asymmetry, and that is a theorem about its algorithm, not a
-tuning problem. Text shaping has a credible path to parity-class asymmetry: the
-engine runs a state-of-the-art interpreter, the work is intrinsic and DOM-free, the
-result is exact and chainable, and the only shortcut left to a bot is a constant
-factor plus an unproven hope for an algorithm nobody has.
+tuning problem. Text shaping floors near 20x to 45x because HarfBuzz scans rules per position.
+Skia's filter pipeline is the mechanism that reaches about 5x: a memory gather
+costs a bot as much as it costs Skia, and the rest of the chain is SIMD on both
+sides. The raster puzzle builds on it with an exact integer model, and its server
+cost is about one fifth of the client's at 24 candidates.
