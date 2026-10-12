@@ -133,15 +133,21 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | Measure | Value |
 | --- | --- |
 | client per candidate: Chromium 141, Firefox 157, WebKit 26 | 64, 53 and 63 ms |
-| optimized native bot per candidate (`experiments/bot-chain2.c`) | 12 to 15 ms |
+| native bot per candidate, whole images (`experiments/bot-chain2.c`, `eval.c`) | 12 to 15 ms |
+| native bot per candidate, one pixel at a time along its path (`experiments/bot-path.c`) | about 5 ms |
 | server per puzzle, one core | about 15 ms per planted candidate plus 5 ms; decoys cost nothing |
 | server per puzzle, 41 candidates, 1 planted, one core | about 25 ms |
 | pool generation, 4 cores | about 7 ms per puzzle, 6 minutes per 50,000; about 460 bytes per entry |
 | client per puzzle, 41 candidates: Chrome, Firefox, WebKit | about 2.8, 2.4 and 4 s |
 | noscript client, time to pass | the client time plus a 1 s refresh delay |
 
-At the defaults the client spends about 100 times what the server does, and an
-optimized bot's edge over a browser is about 3.5 to 5 times per candidate. With
+At the defaults the client spends about 100 times what the server does. A bot that
+follows each pixel's displacement path through the two small pattern tiles, scans
+each row from the right and stops at the first shape pixel needs only about 21% of
+the interior pixels and about 5 ms per candidate, an edge of about 10 to 13 times
+over a browser (Chromium 69 ms, Firefox 52 to 65 ms per candidate on the same
+machine). A bot that computes whole images, as the browser does, has an edge of
+about 3.5 to 5 times. With
 one planted candidate, a bot that does the work stops at the first match, after
 21 of 41 evaluations on average, and a bot that skips the work and guesses
 succeeds 1 time in 41. Every wrong guess locks the challenge, so rate-limit

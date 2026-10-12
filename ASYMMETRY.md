@@ -278,7 +278,10 @@ every pixel at 128 px, every paragraph height at 512 px, and every beacon.
 ancestors alone, and it only needs each row's rightmost included pixel, so it can
 scan rows from the right and stop. With about one included pixel per row the scan
 covers most of the row, and four stacked paragraphs make the readout depend on rows
-throughout the image, so the bot evaluates about 90% of the pixels. Blink
+throughout the image, so the bot evaluates about 90% of the pixels. (Measured
+later on the current design, `experiments/bot-path.c`: such a bot evaluates about
+21% of the interior pixels and needs about 5 ms per candidate, against 13 ms for
+whole images and 52 to 69 ms in a browser.) Blink
 rasterizes once per float, so a candidate gets exactly one float; a second float
 would double the client's cost and not the bot's. Blink ignores the image's last
 column, and a grid item would contain its floats, both of which the model and the
