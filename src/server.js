@@ -20,6 +20,10 @@ function parseCookies(header = '') {
 export function createPowServer({
   secret = crypto.randomBytes(32),
   config = {},
+  // Pre-generated puzzles (tools/generate-pool.mjs) made with this secret and config:
+  // any iterable of pool entries. Each is served once; when it runs out, puzzles are
+  // generated on demand.
+  pool = null,
   puzzle = rasterPuzzle,
   challengeTtlMs = 120_000,
   passTtlMs = 3_600_000,
@@ -60,9 +64,13 @@ export function createPowServer({
     res.end(payload);
   }
 
+  let poolIter = pool ? pool[Symbol.iterator]() : null;
+
   function issueChallenge(req, res, show = false) {
-    const nonce = newNonce();
-    const params = puzzle.deriveParams(secret, nonce, config);
+    const entry = poolIter ? poolIter.next() : { done: true };
+    if (entry.done) poolIter = null;
+    const nonce = entry.done ? newNonce() : entry.value.nonce;
+    const params = entry.done ? puzzle.deriveParams(secret, nonce, config) : puzzle.restoreParams(secret, entry.value, config);
     challenges.set(nonce, {
       params, planted: new Set(params.planted), issued: Date.now(), hits: new Set(), seen: new Set(),
       parts: new Map(), locked: false, solved: false, waiters: [],
@@ -143,11 +151,18 @@ export function createPowServer({
 }
 
 // Run directly: node src/server.js [port]
+// POW_SECRET (hex) keeps the secret across restarts; POW_POOL names a pool file from
+// tools/generate-pool.mjs made with that secret.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const fs = await import('node:fs');
   const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
-  const which = process.env.PUZZLE ?? 'raster';
-  const server = createPowServer({ puzzle: puzzles[which], log: (...a) => console.log(new Date().toISOString(), ...a) });
-  server.listen(port, () => console.log(`CSS proof of work server (${which}) on http://localhost:${port}`));
+  const secret = process.env.POW_SECRET ? Buffer.from(process.env.POW_SECRET, 'hex') : undefined;
+  if (process.env.POW_POOL && !secret) throw new Error('POW_POOL needs the POW_SECRET it was generated with');
+  const pool = process.env.POW_POOL
+    ? fs.readFileSync(process.env.POW_POOL, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    : null;
+  const server = createPowServer({ secret, pool, log: (...a) => console.log(new Date().toISOString(), ...a) });
+  server.listen(port, () => console.log(`CSS proof of work server on http://localhost:${port}${pool ? ` with ${pool.length} pooled puzzles` : ''}`));
   const shutdown = () => { server.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

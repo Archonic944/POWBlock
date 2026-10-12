@@ -5,14 +5,20 @@
 // its beacons arrive.
 import crypto from 'node:crypto';
 import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, readouts } from './model.js';
-import { nativeCalibrate, nativeHeights } from './native.js';
+import { nativeBatch } from './native.js';
 
-// The native evaluator is about ten times faster than the JavaScript model and is
-// checked against it in the tests; either gives the same answer.
-export function evaluateCandidate(p, cand) {
-  const heights = p.useJs ? null : nativeHeights(p, cand);
-  return heights ? { heights } : evaluateJs(p, cand);
+// Evaluates a batch of jobs ({ cand, mode }: 'calibrate', 'both' or 'heights', see
+// native.js) in one native process, or with the JavaScript model when there is no C
+// compiler or p.useJs is set. The tests check that both give the same answers.
+export function evaluateBatch(p, jobs) {
+  const native = p.useJs ? null : nativeBatch(p, jobs);
+  if (native) return native;
+  return jobs.map(({ cand, mode }) => {
+    const threshold = mode === 'heights' ? cand.thresholdByte : calibrateJs(p, cand);
+    return { threshold, heights: mode === 'calibrate' ? null : evaluateJs(p, { ...cand, thresholdByte: threshold }).heights };
+  });
 }
+export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [{ cand, mode: 'heights' }])[0].heights });
 
 export const DEFAULTS = {
   candidates: 24,
@@ -28,9 +34,8 @@ export const DEFAULTS = {
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
   paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
   linesPerParagraph: 24,
-  referenceCount: 32,     // reference candidates whose heights decoy offsets are drawn from
   expand: 13,             // A: multiplier on each height
-  period: 17,             // P: modulus per paragraph beacon
+  period: 7,              // P: modulus per paragraph beacon (see plant)
 };
 
 function stream(secret, nonce, label) {
@@ -81,8 +86,8 @@ export function candidateSpec(p, next) {
 }
 
 // Per-candidate threshold from a small run of the chain, using interior pixels only.
-export function calibrate(p, cand) {
-  if (!p.useJs) { const t = nativeCalibrate(p, cand); if (t !== null) return t; }
+export const calibrate = (p, cand) => evaluateBatch(p, [{ cand, mode: 'calibrate' }])[0].threshold;
+function calibrateJs(p, cand) {
   const n = p.calibrationSize, f = p.frame;
   const out = runChain(sourcePixels(cand, n, f), n, p.matrices);
   const hist = new Float64Array(256);
@@ -93,39 +98,36 @@ export function calibrate(p, cand) {
   return t;  // included when alpha > t
 }
 
-// Decoy offsets must look exactly like planted ones. A planted offset vector is a
-// function of one candidate's four heights, which are far from uniform mod P and
-// correlated with each other, so decoys draw a whole height vector from a pool of
-// evaluated candidates. The pool is seeded once per secret and grows with every
-// evaluation the server performs, so decoy vectors do not repeat from a small set.
-const pools = new Map();
-export function heightPool(secret, p) {
-  const key = `${secret}:${p.size}:${p.rounds}:${p.frame}:${p.tailMass}:${p.paragraphs.join('|')}:${p.linesPerParagraph}`;
-  if (pools.has(key)) return pools.get(key);
-  const next = stream(secret, '', 'reference');
-  const pool = [];
-  for (let k = 0; k < p.referenceCount; k++) {
-    const c = candidateSpec(p, next);
-    c.thresholdByte = calibrate(p, c);
-    pool.push(evaluateCandidate(p, c).heights);
-  }
-  pools.set(key, pool);
-  return pool;
-}
-const POOL_CAP = 20000;
-export function rememberHeights(pool, heights) {
-  if (pool.length < POOL_CAP) pool.push(heights); else pool[Math.floor(Math.random() * POOL_CAP)] = heights;
-}
-
 export function deriveParams(secret, nonce, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce };
   p.paragraphWidth = p.size + 100;
   p.matrices = sharedMatrices(secret, p.rounds);
-  p.heightPool = heightPool(secret, p);
   const next = stream(secret, nonce, 'raster');
   p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
-  for (const c of p.cands) c.thresholdByte = calibrate(p, c);
   plant(p, stream(secret, nonce, 'plant'));
+  return p;
+}
+
+// A pool entry: everything deriveParams computes that is not cheap to recompute from the
+// secret and the nonce. A few hundred bytes; the page is rebuilt from it on demand.
+export function poolEntry(p) {
+  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), thresholds: p.cands.map(c => c.thresholdByte) };
+}
+
+// The puzzle a pool entry describes, without evaluating anything: candidate patterns
+// come from the secret and the nonce, thresholds and offsets from the entry. The entry
+// must have been made with the same secret and overrides.
+export function restoreParams(secret, entry, overrides = {}) {
+  const p = { ...DEFAULTS, ...overrides, nonce: entry.nonce };
+  p.paragraphWidth = p.size + 100;
+  p.matrices = sharedMatrices(secret, p.rounds);
+  const next = stream(secret, entry.nonce, 'raster');
+  p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
+  if (entry.thresholds.length !== p.candidates || entry.offsets.length !== p.candidates || entry.planted.length !== p.plantedCount) throw new Error('pool entry does not match the puzzle parameters');
+  p.cands.forEach((c, i) => { c.thresholdByte = entry.thresholds[i]; });
+  p.offsets = [[], ...entry.offsets];
+  p.planted = [...entry.planted];
+  p.plantEvaluations = 0;
   return p;
 }
 
@@ -134,30 +136,35 @@ const residue = (p, h) => mod(-h * p.expand, p.period);
 // What reader j reads on the layout made before the shape image loads (see renderPage).
 const unloadedReadout = (p, j) => p.size + 1 + p.linesPerParagraph * (j + 1);
 
+// Calibrates every candidate and evaluates the planted ones, all in one batch, then
+// sets the offsets.
 function plant(p, next) {
-  const N = p.candidates, J = p.paragraphs.length;
+  const N = p.candidates;
   const order = Array.from({ length: N }, (_, i) => i + 1);
   for (let i = N - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
-  // Beacons never fire before the shape image loads (see the probe line in renderPage),
-  // so every offset is usable and planting cannot fail.
+  const plantedSet = new Set(order.slice(0, p.plantedCount));
+  const results = evaluateBatch(p, p.cands.map((cand, i) => ({ cand, mode: plantedSet.has(i + 1) ? 'both' : 'calibrate' })));
+  results.forEach((r, i) => { p.cands[i].thresholdByte = r.threshold; });
+  // Decoy offsets are uniform and fresh for every candidate. Plant offsets follow the real
+  // readings, which are close to uniform mod the period: with period 7 a bot that learns
+  // their joint distribution and ranks candidates by likelihood still needs about 19.65
+  // of 24 evaluations to find all 4 plants, against 20 in random order
+  // (experiments/readout-leak.py). Drawing decoys from a pool of real readings instead
+  // leaked far more: real vectors almost never repeat, pooled ones do. Beacons never
+  // fire before the shape image loads (the probe line in renderPage), so every offset is
+  // usable and planting cannot fail.
   p.offsets = Array.from({ length: N + 1 }, () => []);
-  for (let n = 1; n <= N; n++) p.offsets[n] = readouts(p.heightPool[next(p.heightPool.length)]).map(h => residue(p, h));
-  p.planted = [];
-  p.plantEvaluations = 0;
+  for (let n = 1; n <= N; n++) p.offsets[n] = p.paragraphs.map(() => next(p.period));
+  p.planted = [...plantedSet].sort((a, b) => a - b);
+  p.plantEvaluations = p.planted.length;
   for (const n of order.slice(0, p.plantedCount)) {
-    p.plantEvaluations++;
-    const { heights } = evaluateCandidate(p, p.cands[n - 1]);
-    rememberHeights(p.heightPool, heights);
-    p.offsets[n] = readouts(heights).map(h => residue(p, h));
-    p.planted.push(n);
+    p.offsets[n] = readouts(results[n - 1].heights).map(h => residue(p, h));
   }
-  p.planted.sort((a, b) => a - b);
 }
 
 // Which beacons candidate n fires once loaded, as a list of booleans.
 export function beacons(p, n) {
   const { heights } = evaluateCandidate(p, p.cands[n - 1]);
-  rememberHeights(p.heightPool, heights);
   return readouts(heights).map((h, j) => mod(h * p.expand + p.offsets[n][j], p.period) === 0);
 }
 export const hits = (p, n) => beacons(p, n).every(Boolean);
@@ -321,4 +328,4 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show)).join('')}</div></body></html>`;
 }
 
-export const puzzle = { deriveParams, renderPage, hits, beacons, parts: p => p.paragraphs.length };
+export const puzzle = { deriveParams, restoreParams, renderPage, hits, beacons, parts: p => p.paragraphs.length };

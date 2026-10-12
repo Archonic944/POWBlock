@@ -24,18 +24,20 @@ tall each of four short paragraphs becomes when its lines wrap around that float
 3. **The answer.** Each paragraph closes a `position: relative` wrapper that also
    holds the paragraphs before it. An absolutely positioned reader with `top: 0`
    and `bottom: 0` takes the wrapper's height, a child reads it with `cqh`, CSS
-   adds a per-candidate offset and reduces mod 17, and a container style query
+   adds a per-candidate offset and reduces mod 7, and a container style query
    matches only on 0. The match sets `background-image` to
    `/pow/<nonce>/<n>-<j>.gif`. That request is the answer; the browser does not
    know it answered anything. A one-line probe above the paragraphs makes every
    reading on a layout made before the shape image loads too large to pass a
    gate in the same query, so a stale layout never fires a beacon.
 4. **The trapdoor.** K of the N candidates are planted: the server ran the chain
-   itself with an exact model of Skia's arithmetic and chose their offsets so all
-   four beacons fire. The other candidates carry offsets drawn from the heights of
-   other real candidates, so they look identical, and the server never evaluates
-   them beyond a cheap threshold calibration. A beacon from an unplanted
-   candidate that the model says is wrong locks the challenge.
+   itself with an exact model of the browsers' arithmetic and chose their offsets
+   so all four beacons fire. The other candidates carry uniformly random offsets,
+   and the real readings are close enough to uniform mod 7 that a bot ranking
+   candidates by offset likelihood saves under 2% of its work. The server never
+   evaluates decoys beyond a cheap threshold calibration, which is genuine so a
+   bot cannot spot a decoy by redoing it. A beacon from an unplanted candidate
+   that the model says is wrong locks the challenge.
 5. **The pass.** A meta refresh fires after the load event, which waits for the
    beacon images, so the work is done before the browser moves on. `/continue`
    grants a signed pass cookie once all K planted candidates have been claimed.
@@ -82,6 +84,18 @@ npm test                 # Chromium tests, client has JavaScript disabled
 npm run validate         # compare the model with Chromium on 10 puzzles
 ```
 
+Puzzles can be generated ahead of time. Each pool entry is a few hundred bytes
+(nonce, planted candidates, offsets and thresholds); the page is rebuilt from it on
+demand, each entry is served once, and the server generates puzzles itself when the
+pool runs out. The pool is as sensitive as the secret: whoever holds it knows every
+answer.
+
+```
+export POW_SECRET=$(node -e "console.log(crypto.randomBytes(32).toString('hex'))")
+node tools/generate-pool.mjs 50000 pool.jsonl     # one worker per core
+POW_POOL=pool.jsonl node src/server.js
+```
+
 The server needs only Node, and a C compiler for the native evaluator in
 `src/raster/eval.c` (it falls back to JavaScript). The tests need Chromium for
 Playwright.
@@ -102,7 +116,7 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | size | 512 | float size in px; work is size squared times rounds |
 | rounds | 8 | filter rounds per candidate |
 | paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
-| period | 17 | modulus of the readout |
+| period | 7 | modulus of the readout |
 | tailMass | 0.003 | share of pixels above the per-candidate threshold |
 
 ## Measurements on the development container
@@ -111,12 +125,12 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | --- | --- |
 | client per candidate: Chromium 141, Firefox 157, WebKit 26 | 64, 53 and 63 ms |
 | optimized native bot per candidate (`experiments/bot-chain2.c`) | 12 to 15 ms |
-| server's native model per candidate | about 35 ms, mostly a straightforward loop and process spawn |
-| server per puzzle, 24 candidates, 4 planted | about 0.3 s |
+| server per puzzle, 24 candidates, 4 planted, one core | about 90 ms |
+| pool generation, 4 cores | about 24 ms per puzzle, 20 minutes per 50,000 |
 | client per puzzle, 24 candidates | about 1.3 to 1.6 s |
 | noscript client, time to pass | about 3 s, including a 1 s refresh delay |
 
-At the defaults the client spends about 5 times what the server does, and an
+At the defaults the client spends about 16 times what the server does, and an
 optimized bot's edge over a browser is about 3.5 to 5 times. A bot
 that skips the work and guesses which candidates are planted succeeds 1 time in
 10,626, and every wrong guess locks the challenge, so rate-limit challenges per
@@ -140,5 +154,6 @@ takes 20 of 24 evaluations on average.
 - A bot can stop at its last planted hit, saving on average 1/(K+1) of the work.
 - The server does not rate-limit challenges itself; put it behind a limiter.
 - Hidden background tabs may not run layout. That case is untested.
-- The first puzzles after a server starts draw decoy offsets from a pool seeded
-  with 32 reference candidates; the pool grows with every evaluation.
+- A bot that learns the distribution of real readings and ranks candidates by
+  offset likelihood needs about 19.65 of 24 evaluations instead of 20
+  (`experiments/readout-leak.py`).

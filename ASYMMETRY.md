@@ -293,11 +293,13 @@ offset differs. A planted offset is a function of a height, and heights are far
 from uniform mod 17 (the commonest residue of the first paragraph is 22 times as
 likely as the rarest), so uniform decoy offsets leaked: a bot ranking candidates by
 offset likelihood found every plant in 4.1 evaluations instead of 5.3
-(`raster-distinguisher.js`). Decoy offsets are now whole height vectors drawn from
-a pool of evaluated candidates, seeded per secret and fed by every evaluation the
-server performs, so neither the marginal nor the joint distribution of the four
-offsets distinguishes a decoy: ranking by joint likelihood finds the plants in 4.9
-evaluations against 5.3 for random order, which is noise.
+(an experiment since removed). Decoy offsets were then drawn from a pool of real
+height vectors, which hid the distribution but not the reuse: real vectors almost
+never repeat (1,531 distinct among 1,600), while pooled decoys repeated constantly,
+so a bot that had seen a few puzzles could recognize decoys. The readout now takes
+running totals of the heights mod 7, which are close to uniform, and decoy offsets
+are uniform and fresh: a bot ranking candidates by a learned joint likelihood needs
+about 19.65 of 24 evaluations against 20 in random order (`readout-leak.py`).
 
 **Still open.** Cross-platform determinism of Skia's CPU filter paths is untested
 here, as is Chrome on Windows and macOS. Anchor positioning limits the readout to

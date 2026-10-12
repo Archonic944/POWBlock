@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 // CHROME_CHANNEL=chrome tests the installed Google Chrome, CHROME_PATH a given binary;
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
-import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate } from '../src/raster/puzzle.js';
+import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
 import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, shapeAlpha } from '../src/raster/model.js';
 import { nativeBinary } from '../src/raster/native.js';
 import { createPowServer, puzzles } from '../src/server.js';
@@ -125,6 +125,23 @@ test('a claim needs every beacon of a candidate, and a false complete claim lock
     for (let j = 0; j < J; j++) await beacon(base, c.nonce, unplanted, j, c.cookie);
     for (const n of c.params.planted) for (let j = 0; j < J; j++) await beacon(base, c.nonce, n, j, c.cookie);
     assert.equal(passed(await cont(base, c.nonce, c.cookie)), false, 'a complete false claim locks the challenge');
+  } finally {
+    server.close();
+  }
+});
+
+test('a pooled puzzle restores exactly, and the server serves each entry once', async () => {
+  const entries = ['pool1', 'pool2'].map(nonce => JSON.parse(JSON.stringify(poolEntry(deriveParams(SECRET, nonce)))));
+  const p = deriveParams(SECRET, 'pool1'), q = restoreParams(SECRET, entries[0]);
+  assert.equal(renderPage(q), renderPage(p));
+  for (let n = 1; n <= p.candidates; n++) assert.deepEqual(beacons(q, n), beacons(p, n));
+  const { server, base } = await startServer({ continueGraceMs: 50, pool: entries });
+  try {
+    const a = await fetchChallenge(base), b = await fetchChallenge(base), c = await fetchChallenge(base);
+    assert.deepEqual([a.nonce, b.nonce], ['pool1', 'pool2']);
+    assert.ok(!['pool1', 'pool2'].includes(c.nonce), 'an empty pool falls back to generating');
+    for (const n of b.params.planted) for (let j = 0; j < b.params.paragraphs.length; j++) await beacon(base, b.nonce, n, j, b.cookie);
+    assert.equal(passed(await cont(base, b.nonce, b.cookie)), true, 'a pooled puzzle can be passed');
   } finally {
     server.close();
   }
