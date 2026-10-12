@@ -1,4 +1,4 @@
-// Exact model of the raster chain Chromium evaluates for a shape-outside SVG image.
+// Exact model of the raster chain browsers evaluate for a shape-outside SVG image.
 //
 // The SVG draws two periodic rect patterns composited with plus-lighter: red and
 // green come from the field pattern, blue from the color pattern. Field values are
@@ -14,17 +14,19 @@
 //   feColorMatrix      3x3 block with entries in halves, bias (n + 1/4)/255, alpha
 //                      (0 0 0 0 1): v = clamp(round-half-up(sum e_ij k_j + n + 1/4));
 //                      a sum of halves plus a quarter is never within 1/4 of a tie
-// and the last matrix sets alpha to round-half-up((red + green) / 2 + 1/4). Every value
-// is an 8-bit integer at every step; Skia's float arithmetic and Firefox's 1/128 fixed
-// point both land on the same integer because no result is near a rounding boundary,
-// so this integer model is exact for both engines. The displacement map is rebuilt
+//   feComponentTransfer (table) folds each value w to max(w, 255 - w), except after the
+//                      last matrix
+// and after the last matrix a pixel is in the shape (alpha 255, else 0) when its folded
+// red value is in a fixed set and its folded green value in another (see puzzle.js,
+// sharedSelection). Every value is an 8-bit integer at every step; Skia's float
+// arithmetic and Firefox's 1/128 fixed point land on the same integer because no
+// result is near a rounding boundary, so this integer model is exact for every engine. The displacement map is rebuilt
 // from feFlood primitives in the SVG (see puzzle.js); it equals the source's red and
 // green channels, so the model reads them from the source.
 //
-// Readout: Blink's raster shape includes a pixel when alpha * 255 > threshold * 255,
-// and ignores the image's last column. A one pixel tall line of width L beside a left
-// float of size S in a paragraph of width W lands on the first row y whose free width
-// W - (rightmost included x + 1) is at least L; rows at or below S are free.
+// Readout: a one pixel tall line of width L beside a left float of size S in a
+// paragraph of width W lands on the first row y whose free width W - (rightmost
+// included x + 1) is at least L; rows at or below S are free.
 
 export function patternPixels(pat, size) {
   const out = new Uint8Array(size * size * 4);
@@ -49,16 +51,27 @@ export function sourcePixels(cand, size, frame) {
   return a;
 }
 
-// The fold after each matrix: values below 128 are reflected to 255 - w. (Only the
-// last round's alpha is read, so folding its RGB as well changes nothing.)
+// The fold after each matrix: values below 128 are reflected to 255 - w. The SVG applies
+// the last round's selection to the unfolded value through a table built on the fold
+// (puzzle.js), which is the same as selecting on the folded value here.
 export const fold = w => w < 128 ? 255 - w : w;
 
 // round-half-up(T / 2 + 1/4) clamped to 0..255, for an integer T.
 export const matrixValue = T => T < 0 ? 0 : T >= 510 ? 255 : Math.floor((2 * T + 3) / 4);
 
-// Returns the final image with alpha = round-half-up((red + green) / 2 + 1/4) of the
-// last blend output.
-export function runChain(src, S, matrices) {
+// A selection as lookup tables over folded values: { r, g } with r[v] = 1 when v is in
+// the red set.
+export function selectionTables(select) {
+  const r = new Uint8Array(256), g = new Uint8Array(256);
+  for (const v of select.r) r[v] = 1;
+  for (const v of select.g) g[v] = 1;
+  return { r, g };
+}
+
+// Returns the final image: folded RGB of the last matrix, and alpha 255 for pixels in
+// the selection, 0 otherwise.
+export function runChain(src, S, matrices, select) {
+  const sel = selectionTables(select);
   let cur = new Uint8Array(src);
   matrices.forEach((m, round) => {
     const last = round === matrices.length - 1;
@@ -79,7 +92,7 @@ export function runChain(src, S, matrices) {
       out[i] = fold(matrixValue(e[0] * r0 + e[1] * g0 + e[2] * bb + b0));
       out[i + 1] = fold(matrixValue(e[5] * r0 + e[6] * g0 + e[7] * bb + b1));
       out[i + 2] = fold(matrixValue(e[10] * r0 + e[11] * g0 + e[12] * bb + b2));
-      out[i + 3] = last ? matrixValue(r0 + g0) : 255;
+      out[i + 3] = !last ? 255 : sel.r[out[i]] && sel.g[out[i + 1]] ? 255 : 0;
     }
     cur = out;
   });
@@ -94,9 +107,9 @@ export const shapeAlpha = (out, S, k, F) => k < S || k % S >= S - F || k >= (S -
 
 // Rightmost included pixel per row, or -1. The SVG clips row 0 and the right and bottom
 // frame of width F, so only the interior can hold included pixels.
-export function rightmost(out, S, thresholdByte, F) {
+export function rightmost(out, S, F) {
   const maxx = new Int32Array(S).fill(-1);
-  for (let y = 1; y < S - F; y++) for (let x = 0; x < S - F; x++) if (out[(y * S + x) * 4 + 3] > thresholdByte) maxx[y] = x;
+  for (let y = 1; y < S - F; y++) for (let x = 0; x < S - F; x++) if (out[(y * S + x) * 4 + 3]) maxx[y] = x;
   return maxx;
 }
 
@@ -122,6 +135,6 @@ export function paragraphHeights(maxx, S, W, paragraphs, lines) {
 export const readouts = heights => { let y = 1; return heights.map(h => (y += h)); };
 
 export function evaluateCandidate(p, cand) {
-  const out = runChain(sourcePixels(cand, p.size, p.frame), p.size, p.matrices);
-  return { heights: paragraphHeights(rightmost(out, p.size, cand.thresholdByte, p.frame), p.size, p.paragraphWidth, p.paragraphs, p.linesPerParagraph) };
+  const out = runChain(sourcePixels(cand, p.size, p.frame), p.size, p.matrices, p.select);
+  return { heights: paragraphHeights(rightmost(out, p.size, p.frame), p.size, p.paragraphWidth, p.paragraphs, p.linesPerParagraph) };
 }

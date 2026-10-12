@@ -4,21 +4,16 @@
 // from its wrapper and fires its own beacon. A candidate counts as claimed when all of
 // its beacons arrive.
 import crypto from 'node:crypto';
-import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, readouts } from './model.js';
+import { evaluateCandidate as evaluateJs, readouts } from './model.js';
 import { nativeBatch } from './native.js';
 
-// Evaluates a batch of jobs ({ cand, mode }: 'calibrate', 'both' or 'heights', see
-// native.js) in one native process, or with the JavaScript model when there is no C
-// compiler or p.useJs is set. The tests check that both give the same answers.
-export function evaluateBatch(p, jobs) {
-  const native = p.useJs ? null : nativeBatch(p, jobs);
-  if (native) return native;
-  return jobs.map(({ cand, mode }) => {
-    const threshold = mode === 'heights' ? cand.thresholdByte : calibrateJs(p, cand);
-    return { threshold, heights: mode === 'calibrate' ? null : evaluateJs(p, { ...cand, thresholdByte: threshold }).heights };
-  });
+// Paragraph heights for a batch of candidates, in one native process, or with the
+// JavaScript model when there is no C compiler or p.useJs is set. The tests check that
+// both give the same answers.
+export function evaluateBatch(p, cands) {
+  return (p.useJs ? null : nativeBatch(p, cands)) ?? cands.map(cand => evaluateJs(p, cand).heights);
 }
-export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [{ cand, mode: 'heights' }])[0].heights });
+export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [cand])[0] });
 
 export const DEFAULTS = {
   candidates: 24,
@@ -28,8 +23,7 @@ export const DEFAULTS = {
   frame: 64,              // right and bottom frame width; offsets are 1..63, never negative
   fieldLow: 128,
   fieldSpan: 32,
-  tailMass: 0.003,        // per-candidate threshold: about 0.3% of interior pixels pass
-  calibrationSize: 192,   // threshold read off a small run of the same chain, interior only
+  selectPerBand: 1,       // shape: per channel, values selected from each band of 16 (see sharedSelection)
   // Paragraphs stacked beside the float, one width cycle each. W = S + 100, so a line of
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
   paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
@@ -85,23 +79,36 @@ export function candidateSpec(p, next) {
   return { colorPat, fieldPat };
 }
 
-// Per-candidate threshold from a small run of the chain, using interior pixels only.
-export const calibrate = (p, cand) => evaluateBatch(p, [{ cand, mode: 'calibrate' }])[0].threshold;
-function calibrateJs(p, cand) {
-  const n = p.calibrationSize, f = p.frame;
-  const out = runChain(sourcePixels(cand, n, f), n, p.matrices);
-  const hist = new Float64Array(256);
-  let total = 0;
-  for (let y = 0; y < n - f; y++) for (let x = 0; x < n - f; x++) { hist[alphaOf(out, (y * n + x) * 4)]++; total++; }
-  let t = 255, mass = 0;
-  while (t > 0 && mass + hist[t] <= p.tailMass * total) { mass += hist[t]; t--; }
-  return t;  // included when alpha > t
+// Which pixels form the shape. After the last matrix a pixel is in the shape when its
+// folded red value is in set r and its folded green value in set g. Each set takes one
+// value from each band of 16 in 128..255, so 8 of 128 values, and a pixel is selected
+// with probability about 1/16 x 1/16 = 0.4% whatever the candidate. Over 2,000
+// candidates the selected share ran 0.14% to 2.4% between the 1st and 99th percentile,
+// steadier than a per-candidate brightness cutoff calibrated on a small run, and with
+// no per-candidate work, so a decoy costs the server only its random patterns.
+export function sharedSelection(secret, perBand) {
+  const next = stream(secret, '', 'selection');
+  const set = () => {
+    const out = [];
+    for (let band = 0; band < 8; band++) {
+      const picks = new Set();
+      while (picks.size < perBand) picks.add(128 + 16 * band + next(16));
+      out.push(...picks);
+    }
+    return out.sort((a, b) => a - b);
+  };
+  return { r: set(), g: set() };
+}
+
+function shared(p, secret) {
+  p.paragraphWidth = p.size + 100;
+  p.matrices = sharedMatrices(secret, p.rounds);
+  p.select = sharedSelection(secret, p.selectPerBand);
 }
 
 export function deriveParams(secret, nonce, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce };
-  p.paragraphWidth = p.size + 100;
-  p.matrices = sharedMatrices(secret, p.rounds);
+  shared(p, secret);
   const next = stream(secret, nonce, 'raster');
   p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
   plant(p, stream(secret, nonce, 'plant'));
@@ -111,20 +118,18 @@ export function deriveParams(secret, nonce, overrides = {}) {
 // A pool entry: everything deriveParams computes that is not cheap to recompute from the
 // secret and the nonce. A few hundred bytes; the page is rebuilt from it on demand.
 export function poolEntry(p) {
-  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), thresholds: p.cands.map(c => c.thresholdByte) };
+  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1) };
 }
 
 // The puzzle a pool entry describes, without evaluating anything: candidate patterns
-// come from the secret and the nonce, thresholds and offsets from the entry. The entry
-// must have been made with the same secret and overrides.
+// come from the secret and the nonce, offsets from the entry. The entry must have been
+// made with the same secret and overrides.
 export function restoreParams(secret, entry, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce: entry.nonce };
-  p.paragraphWidth = p.size + 100;
-  p.matrices = sharedMatrices(secret, p.rounds);
+  shared(p, secret);
   const next = stream(secret, entry.nonce, 'raster');
   p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
-  if (entry.thresholds.length !== p.candidates || entry.offsets.length !== p.candidates || entry.planted.length !== p.plantedCount) throw new Error('pool entry does not match the puzzle parameters');
-  p.cands.forEach((c, i) => { c.thresholdByte = entry.thresholds[i]; });
+  if (entry.offsets.length !== p.candidates || entry.planted.length !== p.plantedCount) throw new Error('pool entry does not match the puzzle parameters');
   p.offsets = [[], ...entry.offsets];
   p.planted = [...entry.planted];
   p.plantEvaluations = 0;
@@ -136,19 +141,19 @@ const residue = (p, h) => mod(-h * p.expand, p.period);
 // What reader j reads on the layout made before the shape image loads (see renderPage).
 const unloadedReadout = (p, j) => p.size + 1 + p.linesPerParagraph * (j + 1);
 
-// Calibrates every candidate and evaluates the planted ones, all in one batch, then
-// sets the offsets.
+// Evaluates the planted candidates, all in one batch, then sets the offsets. Decoys
+// are never evaluated.
 function plant(p, next) {
   const N = p.candidates;
   const order = Array.from({ length: N }, (_, i) => i + 1);
   for (let i = N - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
-  const plantedSet = new Set(order.slice(0, p.plantedCount));
-  const results = evaluateBatch(p, p.cands.map((cand, i) => ({ cand, mode: plantedSet.has(i + 1) ? 'both' : 'calibrate' })));
-  results.forEach((r, i) => { p.cands[i].thresholdByte = r.threshold; });
+  const plantedOrder = order.slice(0, p.plantedCount);
+  const plantedSet = new Set(plantedOrder);
+  const heights = evaluateBatch(p, plantedOrder.map(n => p.cands[n - 1]));
   // Decoy offsets are uniform and fresh for every candidate. Plant offsets follow the real
   // readings, which are close to uniform mod the period: with period 7 a bot that learns
-  // their joint distribution and ranks candidates by likelihood still needs about 19.65
-  // of 24 evaluations to find all 4 plants, against 20 in random order
+  // their joint distribution and ranks candidates by likelihood needs 19.99 to 20.09 of
+  // 24 evaluations to find all 4 plants, against 20 in random order
   // (experiments/readout-leak.py). Drawing decoys from a pool of real readings instead
   // leaked far more: real vectors almost never repeat, pooled ones do. Beacons never
   // fire before the shape image loads (the probe line in renderPage), so every offset is
@@ -157,9 +162,7 @@ function plant(p, next) {
   for (let n = 1; n <= N; n++) p.offsets[n] = p.paragraphs.map(() => next(p.period));
   p.planted = [...plantedSet].sort((a, b) => a - b);
   p.plantEvaluations = p.planted.length;
-  for (const n of order.slice(0, p.plantedCount)) {
-    p.offsets[n] = readouts(results[n - 1].heights).map(h => residue(p, h));
-  }
+  plantedOrder.forEach((n, k) => { p.offsets[n] = readouts(heights[k]).map(h => residue(p, h)); });
 }
 
 // Which beacons candidate n fires once loaded, as a list of booleans.
@@ -196,21 +199,26 @@ export function floodMap(p, cand) {
   return out;
 }
 
+// A 256-entry discrete table over the unfolded matrix output w: 1 when fold(w) is in the
+// set. Entry k covers the input byte k in every engine (k = floor(byte * 256 / 255)).
+const selectTable = set => Array.from({ length: 256 }, (_, w) => set.includes(w < 128 ? 255 - w : w) ? 1 : 0).join(' ');
+
 export function candidateSvg(p, cand) {
   const S = p.size, F = p.frame;
-  // The last matrix also writes alpha = (red + green) / 2 of its input. Skia fuses
-  // adjacent color matrices into one float computation, so a separate final matrix
-  // would skip the 8-bit quantization the model relies on; reading the blend output
-  // directly avoids that.
+  // After the last matrix: a discrete table per channel maps each unfolded value w to 1
+  // when fold(w) is in the selection, else 0, and a matrix sets alpha = R + G - 1,
+  // clamped, which is 1 exactly when both are selected. Table and matrix outputs are 0
+  // or 1, so they are exact in every engine whether or not it fuses them.
   let chain = floodMap(p, cand) + `<feOffset in="SourceGraphic" dx="0" dy="0" result="s0"/>`, n = 0;
   p.matrices.forEach((m, r) => {
     chain += `<feDisplacementMap in="s${n}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${n + 1}"/>`; n++;
     chain += `<feBlend in="s${n}" in2="SourceGraphic" mode="difference" result="s${n + 1}"/>`; n++;
     const last = r === p.matrices.length - 1;
-    const v = last ? [...m.slice(0, 15), 1 / 2, 1 / 2, 0, 0, BIAS_FRACTION / 255] : m;
-    chain += `<feColorMatrix in="s${n}" type="matrix" values="${v.map(x => +x.toFixed(9)).join(' ')}"${last ? '' : ` result="s${n + 1}"`}/>`; n++;
+    chain += `<feColorMatrix in="s${n}" type="matrix" values="${m.map(x => +x.toFixed(9)).join(' ')}" result="s${n + 1}"/>`; n++;
     if (!last) { chain += `<feComponentTransfer in="s${n}" result="s${n + 1}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`; n++; }
   });
+  chain += `<feComponentTransfer in="s${n}" result="s${n + 1}"><feFuncR type="discrete" tableValues="${selectTable(p.select.r)}"/><feFuncG type="discrete" tableValues="${selectTable(p.select.g)}"/></feComponentTransfer>`; n++;
+  chain += `<feColorMatrix in="s${n}" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0 0 -1"/>`;
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;
   const frame = `<path fill="rgb(128,128,0)" d="M${S - F} 0h${F}v${S}H0v${-F}h${S - F}z"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
@@ -218,8 +226,7 @@ export function candidateSvg(p, cand) {
     `<filter id="x" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chain}</filter>` +
     // The clip, applied after the filter so it does not change the filter's input, keeps
     // only the interior, columns 0..S-F-1 and rows 1..S-F-1, in every engine. The frame
-    // feeds the filter but is not part of the shape, so the shape holds exactly the
-    // pixels the threshold was calibrated on. Row 0 stays free for the probe line
+    // feeds the filter but is not part of the shape. Row 0 stays free for the probe line
     // (renderPage). The frame also covers the last column, which Blink up to at least
     // 141 ignores when it builds the shape and later versions do not.
     `<clipPath id="k"><rect y="1" width="${S - F}" height="${S - F - 1}"/></clipPath></defs>` +
@@ -235,10 +242,6 @@ export function candidateSvg(p, cand) {
 // against the laid-out size of an anchor-positioned container.
 export function renderCandidate(p, n, beaconPrefix, show = false) {
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
-  // A pixel is in the shape when its alpha exceeds the threshold byte t. Engines turn
-  // shape-image-threshold into a byte differently: Blink truncates, Firefox floors and
-  // WebKit rounds (LayoutShape::createRasterShapeImpl). (t + 1/4) / 255 gives t in all three.
-  const th = ((p.cands[n - 1].thresholdByte + 0.25) / 255).toFixed(6);
   const reader = j => `<r-c class="j${j}"><r-t style="--o:${p.offsets[n][j]}px;--u:${unloadedReadout(p, j)}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`;
   let body = '<r-g><i></i><br></r-g>';
   p.paragraphs.forEach((ws, j) => {
@@ -250,7 +253,7 @@ export function renderCandidate(p, n, beaconPrefix, show = false) {
   // and it comes after the readout paragraphs so it cannot move them.
   const trace = show ? `<r-v>${'<i></i><br>'.repeat(p.size)}</r-v>` : '';
   const label = show ? `<r-l>${n}</r-l>` : '';
-  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f>${body}${trace}</r-q></r-k>`;
+  return `<r-k style="--s:url('${svg}')">${label}<r-q><r-f></r-f>${body}${trace}</r-q></r-k>`;
 }
 
 // Firefox device pixel ratios 60/n for n = 10..150 (ratio 6 down to 0.4), except 1.
@@ -276,7 +279,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `r-k,r-q,r-w,r-g,r-p,r-f,r-c,r-t,r-x{display:block}`,
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
-    `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:var(--th)}`,
+    `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:0.5}`,
     // vertical-align:top keeps every line box exactly 1px: baseline alignment would let
     // font metrics, which Blink rounds differently per device scale factor, grow the line.
     `r-p>i{display:inline-block;height:1px;vertical-align:top}`,

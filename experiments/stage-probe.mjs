@@ -74,7 +74,7 @@ for (const name of which) {
   }
   // Alpha of the full chain at 128 px.
   const got = await readSvg(page, candidateSvg({ ...p, size: T }, cand), T);
-  const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
+  const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices, p.select);
   let exact = 0, near = 0;
   for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k, p.frame), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; }
   console.log(`full chain   alpha exact ${exact}/${T * T}, within 2: ${near}`);

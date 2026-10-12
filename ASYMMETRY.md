@@ -233,7 +233,10 @@ The exact construction has since changed so that Chromium, Firefox and Safari al
 match one model (README, "One model for every engine"): offsets are 1 to 63,
 matrix entries are halves, a fold follows each matrix and the readout no longer
 uses anchors. The costs below were measured before that; with the fold, a
-browser spends 53 to 64 ms per candidate and the optimized bot 12 to 15 ms.
+browser spends 53 to 64 ms per candidate and the optimized bot 12 to 15 ms. The
+per-candidate threshold and its calibration run are gone too: the shape is now the
+pixels whose final red and green values fall in fixed sets, so the server never
+evaluates a decoy.
 
 The one engine kernel that escapes the interpreter gap is Skia's SVG filter
 pipeline, reachable from CSS through `shape-outside: url(svg)`: Blink rasterizes the

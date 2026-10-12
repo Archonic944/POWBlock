@@ -11,10 +11,10 @@ const page = await browser.newPage();
 const p = deriveParams('validate', 'r0');
 for (const ci of [4, 0]) {
   const cand = p.cands[ci], S = p.size;
-  const out = runChain(sourcePixels(cand, S, p.frame), S, p.matrices);
+  const out = runChain(sourcePixels(cand, S, p.frame), S, p.matrices, p.select);
   const got = await readSvg(page, candidateSvg(p, cand), S);
   let bad = 0; for (let k = 0; k < S * S; k++) if (got[k * 4 + 3] !== shapeAlpha(out, S, k, p.frame)) bad++;
-  const maxx = rightmost(out, S, cand.thresholdByte, p.frame);
+  const maxx = rightmost(out, S, p.frame);
   const html = renderPage({ ...p, cands: [cand], candidates: 1 }, { indices: [1] })
     .replace(/<r-g[^]*?<\/r-q>/, `<r-e>${'<i></i><br>'.repeat(S)}</r-e></r-q>`)
     .replace('</style>', 'r-e{display:block}r-e>i{display:inline-block;width:2px;height:1px;vertical-align:top}</style>');

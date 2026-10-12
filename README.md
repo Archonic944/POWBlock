@@ -17,10 +17,12 @@ tall each of four short paragraphs becomes when its lines wrap around that float
    server's secret and the nonce, so every candidate is unique and the output is
    chaotic. The browser rasterizes the image to find the float's shape, so it
    must run the whole chain.
-2. **The measurement.** The shape's alpha is thresholded. Lines of a paragraph
-   beside the float can only start on rows where the shape leaves enough free
-   width, so the paragraph height depends on the rightmost opaque pixel of every
-   row. Four stacked paragraphs with different line widths give four heights.
+2. **The measurement.** A pixel is in the shape when its final red value is in
+   one fixed set of 8 values and its green value in another, so about 0.4% of
+   pixels are in for any candidate. Lines of a paragraph beside the float can only
+   start on rows where the shape leaves enough free width, so the paragraph height
+   depends on the rightmost selected pixel of every row. Four stacked paragraphs
+   with different line widths give four heights.
 3. **The answer.** Each paragraph closes a `position: relative` wrapper that also
    holds the paragraphs before it. An absolutely positioned reader with `top: 0`
    and `bottom: 0` takes the wrapper's height, a child reads it with `cqh`, CSS
@@ -34,10 +36,10 @@ tall each of four short paragraphs becomes when its lines wrap around that float
    itself with an exact model of the browsers' arithmetic and chose their offsets
    so all four beacons fire. The other candidates carry uniformly random offsets,
    and the real readings are close enough to uniform mod 7 that a bot ranking
-   candidates by offset likelihood saves under 2% of its work. The server never
-   evaluates decoys beyond a cheap threshold calibration, which is genuine so a
-   bot cannot spot a decoy by redoing it. A beacon from an unplanted candidate
-   that the model says is wrong locks the challenge.
+   candidates by offset likelihood saves no measurable work. The server never
+   evaluates decoys at all, so its cost depends only on the number of planted
+   candidates. A beacon from an unplanted candidate that the model says is wrong
+   locks the challenge.
 5. **The pass.** A meta refresh fires after the load event, which waits for the
    beacon images, so the work is done before the browser moves on. `/continue`
    grants a signed pass cookie once all K planted candidates have been claimed.
@@ -63,8 +65,10 @@ one Firefox rule:
   The map is rebuilt inside the filter from `feFlood` primitives.
 - **Matrix arithmetic.** Firefox uses 1/128 fixed point and Skia floats. Entries
   are halves and biases sit a quarter step from any rounding boundary.
-- **Threshold.** Blink truncates `shape-image-threshold × 255`, Firefox floors it
-  and WebKit rounds it. The page uses (t + 1/4)/255, which gives t in all three.
+- **Shape selection.** Engines turn `shape-image-threshold` into a byte
+  differently (Blink truncates, Firefox floors, WebKit rounds), so the shape is
+  built from alpha that is exactly 0 or 255: a discrete table marks selected red
+  and green values, and a matrix sets alpha to their logical AND.
 - **Edges.** Older Blink ignores the image's last column. The SVG clips everything
   but the interior, which also keeps the frame out of the shape.
 - **Anchors.** WebKit does not evaluate container queries against the size of an
@@ -84,8 +88,8 @@ npm test                 # Chromium tests, client has JavaScript disabled
 npm run validate         # compare the model with Chromium on 10 puzzles
 ```
 
-Puzzles can be generated ahead of time. Each pool entry is a few hundred bytes
-(nonce, planted candidates, offsets and thresholds); the page is rebuilt from it on
+Puzzles can be generated ahead of time. Each pool entry is about 300 bytes (nonce,
+planted candidates and offsets); the page is rebuilt from it on
 demand, each entry is served once, and the server generates puzzles itself when the
 pool runs out. The pool is as sensitive as the secret: whoever holds it knows every
 answer.
@@ -117,7 +121,7 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | rounds | 8 | filter rounds per candidate |
 | paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
 | period | 7 | modulus of the readout |
-| tailMass | 0.003 | share of pixels above the per-candidate threshold |
+| selectPerBand | 1 | shape: per channel, values selected from each band of 16 in 128..255 |
 
 ## Measurements on the development container
 
@@ -125,12 +129,13 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | --- | --- |
 | client per candidate: Chromium 141, Firefox 157, WebKit 26 | 64, 53 and 63 ms |
 | optimized native bot per candidate (`experiments/bot-chain2.c`) | 12 to 15 ms |
-| server per puzzle, 24 candidates, 4 planted, one core | about 90 ms |
-| pool generation, 4 cores | about 24 ms per puzzle, 20 minutes per 50,000 |
+| server per puzzle, one core | about 15 ms per planted candidate plus 5 ms; decoys cost nothing |
+| server per puzzle, 24 candidates, 4 planted, one core | about 60 ms |
+| pool generation, 4 cores | about 15 ms per puzzle, 13 minutes per 50,000 |
 | client per puzzle, 24 candidates | about 1.3 to 1.6 s |
 | noscript client, time to pass | about 3 s, including a 1 s refresh delay |
 
-At the defaults the client spends about 16 times what the server does, and an
+At the defaults the client spends about 25 times what the server does, and an
 optimized bot's edge over a browser is about 3.5 to 5 times. A bot
 that skips the work and guesses which candidates are planted succeeds 1 time in
 10,626, and every wrong guess locks the challenge, so rate-limit challenges per
@@ -154,6 +159,6 @@ takes 20 of 24 evaluations on average.
 - A bot can stop at its last planted hit, saving on average 1/(K+1) of the work.
 - The server does not rate-limit challenges itself; put it behind a limiter.
 - Hidden background tabs may not run layout. That case is untested.
-- A bot that learns the distribution of real readings and ranks candidates by
-  offset likelihood needs about 19.65 of 24 evaluations instead of 20
-  (`experiments/readout-leak.py`).
+- A bot that learns the distribution of real readings from 1,000 candidates and
+  ranks candidates by offset likelihood needs 19.99 to 20.09 of 24 evaluations,
+  the same as random order within measurement noise (`experiments/readout-leak.py`).

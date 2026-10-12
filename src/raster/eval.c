@@ -2,15 +2,14 @@
 // whole batch of candidates per process.
 //
 // Input, whitespace separated integers. A header shared by every job:
-//   size frame rounds calibrationSize tailMass_ppm W lines J, then J x (k, k widths)
+//   size frame rounds W lines J, then J x (k, k widths)
 //   for each round: 9 entries times 2 (row-major 3x3), then 3 biases (integer part n of
 //   the bias n + 1/4 in 255ths, signed)
-// then jobs until end of input, each:
-//   mode: 0 = calibrate, 1 = calibrate and evaluate, 2 = evaluate (then: threshold)
+//   the selection: nr, nr red values, ng, ng green values (folded values, 128..255)
+// then one job per candidate until end of input:
 //   color pattern: w h dx dy bgB nrects, then nrects x (x y w h B)
 //   field pattern: w h dx dy bgR bgG nrects, then nrects x (x y w h R G)
-// Output, one line per job: the threshold (modes 0 and 1) and the J paragraph heights
-// (modes 1 and 2).
+// Output, one line per job: the J paragraph heights.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,18 +20,20 @@ typedef struct { int w, h, dx, dy, bg[2], n; Rect r[64]; } Pat;
 static int rd(int *ok) { int v; if (scanf("%d", &v) != 1) { *ok = 0; return 0; } return v; }
 static int mod(int a, int m) { return ((a % m) + m) % m; }
 
-static int S, F, R, CAL, PPM, W, LINES, J, NW[16], WS[16][16];
+static int S, F, R, W, LINES, J, NW[16], WS[16][16];
 static int E[64][9], B[64][3];
 
 // T = 2 * (sum of entry * value) + 2 * n, for entries in halves (|2e| <= 2) and values
 // 0..255; the matrix output is round-half-up(T / 2 + 1/4) clamped to 0..255, then
 // folded to 128..255. VAL[T + LUT_OFF] is that byte.
+// SELR/SELG[T + LUT_OFF] are 1 when that byte is in the red/green selection.
 #define LUT_OFF 4096
-static uint8_t VAL[2 * LUT_OFF];
+static uint8_t VAL[2 * LUT_OFF], SELR[2 * LUT_OFF], SELG[2 * LUT_OFF], INR[256], ING[256];
 static void buildVal(void) {
   for (int k = 0; k < 2 * LUT_OFF; k++) {
     int T = k - LUT_OFF, w = T < 0 ? 0 : T >= 510 ? 255 : (2 * T + 3) / 4;
     VAL[k] = (uint8_t)(w < 128 ? 255 - w : w);
+    SELR[k] = INR[VAL[k]]; SELG[k] = ING[VAL[k]];
   }
 }
 
@@ -45,8 +46,8 @@ static void tile(const Pat *p, uint8_t *t) {
   }
 }
 
-// Runs the chain at size s and writes the final alpha (the shape's alpha before the
-// SVG's clip) into alpha[s * s].
+// Runs the chain at size s and writes the final alpha (1 when the pixel is in the
+// selection, before the SVG's clip) into alpha[s * s].
 static void chain(int s, const Pat *cp, const Pat *fp, uint8_t *alpha) {
   long n = (long)s * s;
   uint8_t ct[64 * 64 * 2], ft[64 * 64 * 2];
@@ -75,7 +76,7 @@ static void chain(int s, const Pat *cp, const Pat *fp, uint8_t *alpha) {
       int32_t g = idx[i];
       uint32_t m = g < 0 ? 0 : cur[g], sv = src[i];
       int d0 = abs((int)(m & 255) - (int)(sv & 255)), d1 = abs((int)(m >> 8 & 255) - (int)(sv >> 8 & 255)), d2 = abs((int)(m >> 16 & 255) - (int)(sv >> 16 & 255));
-      if (last) { alpha[i] = (uint8_t)((2 * (d0 + d1) + 3) >> 2); continue; }
+      if (last) { alpha[i] = SELR[e[0] * d0 + e[1] * d1 + e[2] * d2 + b[0] + LUT_OFF] & SELG[e[3] * d0 + e[4] * d1 + e[5] * d2 + b[1] + LUT_OFF]; continue; }
       nxt[i] = (uint32_t)VAL[e[0] * d0 + e[1] * d1 + e[2] * d2 + b[0] + LUT_OFF]
              | (uint32_t)VAL[e[3] * d0 + e[4] * d1 + e[5] * d2 + b[1] + LUT_OFF] << 8
              | (uint32_t)VAL[e[6] * d0 + e[7] * d1 + e[8] * d2 + b[2] + LUT_OFF] << 16;
@@ -93,45 +94,35 @@ static int readPat(Pat *p, int field, int *ok) {
   return *ok;
 }
 
-static int calibrate(const Pat *cp, const Pat *fp, uint8_t *alpha) {
-  chain(CAL, cp, fp, alpha);
-  long hist[256] = {0}, total = 0;
-  for (int y = 0; y < CAL - F; y++) for (int x = 0; x < CAL - F; x++) { hist[alpha[(long)y * CAL + x]]++; total++; }
-  int t = 255; double mass = 0;
-  while (t > 0 && (mass + hist[t]) * 1000000.0 <= (double)PPM * total) { mass += hist[t]; t--; }
-  return t;  // included when alpha > t
-}
-
-static void heights(const Pat *cp, const Pat *fp, int th, uint8_t *alpha) {
+static void heights(const Pat *cp, const Pat *fp, uint8_t *alpha) {
   chain(S, cp, fp, alpha);
   int maxx[4096];
   // Only the interior is in the shape: the SVG clips row 0 (the probe line's row) and the
   // right and bottom frame.
-  for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0 || y >= S - F) continue; for (int x = 0; x < S - F; x++) if (alpha[(long)y * S + x] > th) maxx[y] = x; }
+  for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0 || y >= S - F) continue; for (int x = 0; x < S - F; x++) if (alpha[(long)y * S + x]) maxx[y] = x; }
   int y = 1;
   for (int j = 0; j < J; j++) {
     int y0 = y;
     for (int q = 0; q < LINES; q++) { int L = WS[j][q % NW[j]]; while (y < S) { int fw = W - (maxx[y] >= 0 ? maxx[y] + 1 : 0); if (fw >= L) break; y++; } y++; }
-    printf(" %d", y - y0);
+    printf("%s%d", j ? " " : "", y - y0);
   }
 }
 
 int main(void) {
   int ok = 1;
-  S = rd(&ok); F = rd(&ok); R = rd(&ok); CAL = rd(&ok); PPM = rd(&ok); W = rd(&ok); LINES = rd(&ok); J = rd(&ok);
-  if (!ok || S > 4096 || CAL > 4096 || R > 64 || J > 16) return 2;
+  S = rd(&ok); F = rd(&ok); R = rd(&ok); W = rd(&ok); LINES = rd(&ok); J = rd(&ok);
+  if (!ok || S > 4096 || R > 64 || J > 16) return 2;
   for (int j = 0; j < J; j++) { NW[j] = rd(&ok); if (NW[j] > 16) return 2; for (int k = 0; k < NW[j]; k++) WS[j][k] = rd(&ok); }
   for (int r = 0; r < R; r++) { for (int k = 0; k < 9; k++) { E[r][k] = rd(&ok); if (E[r][k] < -2 || E[r][k] > 2) return 2; } for (int k = 0; k < 3; k++) { B[r][k] = 2 * rd(&ok); if (B[r][k] < -2048 || B[r][k] > 2048) return 2; } }
+  for (int c = 0; c < 2; c++) { int n = rd(&ok); for (int k = 0; k < n; k++) { int v = rd(&ok); if (v < 0 || v > 255) return 2; (c ? ING : INR)[v] = 1; } }
   if (!ok) return 2;
   buildVal();
-  uint8_t *alpha = malloc((long)(S > CAL ? S : CAL) * (S > CAL ? S : CAL));
+  uint8_t *alpha = malloc((long)S * S);
   Pat cp, fp;
   for (;;) {
-    int mode = rd(&ok);
-    if (!ok) break;
-    if (!readPat(&cp, 0, &ok) || !readPat(&fp, 1, &ok)) return 2;
-    if (mode == 2) { int th = rd(&ok); if (!ok) return 2; printf("%d", th); heights(&cp, &fp, th, alpha); }
-    else { int th = calibrate(&cp, &fp, alpha); printf("%d", th); if (mode == 1) heights(&cp, &fp, th, alpha); }
+    if (!readPat(&cp, 0, &ok)) { if (!ok) break; return 2; }
+    if (!readPat(&fp, 1, &ok)) return 2;
+    heights(&cp, &fp, alpha);
     printf("\n");
   }
   return 0;

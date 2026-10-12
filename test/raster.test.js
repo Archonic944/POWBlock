@@ -22,7 +22,6 @@ test('native evaluator agrees with the JavaScript model', () => {
     const p = deriveParams(SECRET, `n${i}`), q = deriveParams(SECRET, `n${i}`, { useJs: true });
     assert.deepEqual(p.planted, q.planted);
     p.cands.forEach((c, k) => {
-      assert.equal(c.thresholdByte, q.cands[k].thresholdByte);
       assert.deepEqual(evaluateCandidate(p, c).heights, evaluateJs(q, q.cands[k]).heights);
     });
   }
@@ -35,7 +34,7 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
     const T = 128, cand = p.cands[0];
     const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
       { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
-    const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
+    const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices, p.select);
     for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(out, T, k, p.frame), `pixel ${k} of nonce m${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);

@@ -11,7 +11,7 @@ let seed = 0;
 const next = m => crypto.createHash('sha256').update(`h${seed++}`).digest().readUInt32BE(0) % m;
 while (rows.length < Number(count)) {
   const cands = Array.from({ length: 50 }, () => candidateSpec(p, next));
-  for (const r of evaluateBatch(p, cands.map(cand => ({ cand, mode: 'both' })))) rows.push(r.heights);
+  rows.push(...evaluateBatch(p, cands));
 }
 fs.writeFileSync(out, JSON.stringify(rows));
 console.log(`${rows.length} height vectors`);
