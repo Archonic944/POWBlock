@@ -153,8 +153,11 @@ challenges per client. More planted candidates make both much harder: with 4 of
   Playwright's WebKit at 1, 1.25, 1.5 and 2. Locally, Firefox 157 also passes at
   0.8, 1.1 and 1.75.
 - Needs container style queries on registered properties, `mod()` and
-  `round()`: Chrome 125, Firefox 157 and Safari 26 pass; older versions are
-  untested. Safari on iOS is untested.
+  `round()`. Firefox has style queries from version 151 and fails before it
+  (148 and 150 tested; `experiments/feature-probe.mjs`). Chrome 125, Firefox 151
+  and 157, and Safari 26 pass; older Chrome and Safari are untested. Safari on
+  iOS is untested. Size container queries alone could do the readout in older
+  browsers too, but the page would grow by about 4 KB gzipped (7%).
 - Firefox and WebKit cache rasterized SVG images, so reloading the same puzzle is
   nearly free. Puzzles never repeat, so this does not help a client.
 - Readout line boxes use `vertical-align: top` so their height never depends on
