@@ -35,7 +35,26 @@ jobs:
         run: node experiments/stage-probe.mjs ff
       - name: Heights, beacons and noscript pass
         if: always()
-        run: node experiments/engine-validate.mjs ff 1 2
+        run: node experiments/engine-validate.mjs ff 1 2 1.25 1.5
+
+  webkit:
+    # Playwright's WebKit can set the device pixel ratio, which Safari cannot.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - name: Stage pixels
+        if: always()
+        run: node experiments/stage-probe.mjs webkit
+      - name: Heights, beacons and noscript pass
+        if: always()
+        run: node experiments/engine-validate.mjs webkit 1 1.25 1.5 2
 
   safari:
     runs-on: macos-latest

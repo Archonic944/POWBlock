@@ -13,12 +13,14 @@ let allOk = true;
 for (const dpr of dprs.length ? dprs.map(Number) : [1]) {
   const browser = await launch(name, { dpr });
   const page = await browser.newPage();
-  console.log(`== ${name} ${browser.version} at device pixel ratio ${await page.evaluate(() => devicePixelRatio)}`);
+  console.log(`== ${name} ${browser.version} at device pixel ratio ${dpr} (page reports ${await page.evaluate(() => devicePixelRatio)})`);
   for (let i = 0; i < 2; i++) {
     const p = deriveParams(SECRET, `r${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(2500);
-    const got = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
+    // Heights in puzzle pixels: Firefox zooms the puzzle so one puzzle pixel is one device
+    // pixel, and getBoundingClientRect reports zoomed CSS pixels.
+    const got = await page.evaluate(() => { const z = parseFloat(getComputedStyle(document.querySelector('.pow')).zoom) || 1; return [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => { const h = q.getBoundingClientRect().height / z; return Math.abs(h - Math.round(h)) < 0.01 ? Math.round(h) : h; })); });
     const fired = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-x')].map(x => getComputedStyle(x).backgroundImage !== 'none')));
     let heightsOk = 0, beaconsOk = 0; const bad = [];
     p.cands.forEach((c, n) => {

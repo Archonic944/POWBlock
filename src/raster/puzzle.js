@@ -246,6 +246,18 @@ export function renderCandidate(p, n, beaconPrefix, show = false) {
   return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f>${body}${trace}</r-q></r-k>`;
 }
 
+// Firefox device pixel ratios 60/n for n = 10..150 (ratio 6 down to 0.4), except 1.
+// Consecutive ratios are at least 0.002 apart, so a window of 1e-4 matches exactly one.
+function firefoxZoomRules() {
+  let css = '';
+  for (let n = 10; n <= 150; n++) {
+    if (n === 60) continue;
+    const d = 60 / n;
+    css += `@media (min-resolution:${(d - 1e-4).toFixed(5)}dppx) and (max-resolution:${(d + 1e-4).toFixed(5)}dppx){.pow{zoom:calc(${n}/60)}}`;
+  }
+  return css;
+}
+
 export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser', show = false } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
@@ -275,9 +287,18 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // at most U_j - 1. --g is 1px exactly when the reading is below U_j, and a beacon
     // needs it, so no beacon fires on a layout made before the shape loaded.
     `r-g>i{display:inline-block;width:${S}px;height:1px;vertical-align:top}`,
-    `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px);--g:clamp(0px, var(--u) - round(100cqh, 1px), 1px)}`,
+    // --w is 0 exactly when 13 * reading + offset is a multiple of the period. Shifting by
+    // half a period before the mod and rounding after keeps that exact under the zoom
+    // below, where lengths are fractions like 0.8 that floats cannot hold exactly.
+    `r-t{--w:round(mod(round(100cqh, 1px) * ${p.expand} + var(--o) + ${p.period / 2}px, ${p.period}px) - ${p.period / 2}px, 1px);--g:clamp(0px, var(--u) - round(100cqh, 1px), 1px)}`,
     `r-x{width:1px;height:1px}`,
     `@container style(--w: 0px) and style(--g: 1px){r-x{background-image:var(--b)}}`,
+    // Firefox rasterizes the shape at device pixels (nsFloatManager CreateImageShape), so
+    // at a device pixel ratio d other than 1 the filter would run on a different grid.
+    // Its ratio is always 60/n for an integer n (app units per device pixel), so one rule
+    // per n zooms the puzzle by n/60 and makes one puzzle pixel one device pixel. Blink and
+    // WebKit rasterize the shape at CSS pixels and need nothing.
+    `@supports (-moz-appearance:none){${firefoxZoomRules()}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
     ...(show ? [
       `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
