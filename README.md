@@ -115,8 +115,8 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| candidates | 24 | N, floats the client rasterizes |
-| plantedCount | 4 | K, planted winners, all needed to pass |
+| candidates | 41 | N, floats the client rasterizes |
+| plantedCount | 1 | K, planted winners, all needed to pass |
 | size | 512 | float size in px; work is size squared times rounds |
 | rounds | 8 | filter rounds per candidate |
 | paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
@@ -130,17 +130,18 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | client per candidate: Chromium 141, Firefox 157, WebKit 26 | 64, 53 and 63 ms |
 | optimized native bot per candidate (`experiments/bot-chain2.c`) | 12 to 15 ms |
 | server per puzzle, one core | about 15 ms per planted candidate plus 5 ms; decoys cost nothing |
-| server per puzzle, 24 candidates, 4 planted, one core | about 60 ms |
-| pool generation, 4 cores | about 15 ms per puzzle, 13 minutes per 50,000 |
-| client per puzzle, 24 candidates | about 1.3 to 1.6 s |
-| noscript client, time to pass | about 3 s, including a 1 s refresh delay |
+| server per puzzle, 41 candidates, 1 planted, one core | about 25 ms |
+| pool generation, 4 cores | about 7 ms per puzzle, 6 minutes per 50,000; about 460 bytes per entry |
+| client per puzzle, 41 candidates: Chrome, Firefox, WebKit | about 2.8, 2.4 and 4 s |
+| noscript client, time to pass | the client time plus a 1 s refresh delay |
 
-At the defaults the client spends about 25 times what the server does, and an
-optimized bot's edge over a browser is about 3.5 to 5 times. A bot
-that skips the work and guesses which candidates are planted succeeds 1 time in
-10,626, and every wrong guess locks the challenge, so rate-limit challenges per
-client. A bot that does the work can stop once it has found all 4 plants, which
-takes 20 of 24 evaluations on average.
+At the defaults the client spends about 100 times what the server does, and an
+optimized bot's edge over a browser is about 3.5 to 5 times per candidate. With
+one planted candidate, a bot that does the work stops at the first match, after
+21 of 41 evaluations on average, and a bot that skips the work and guesses
+succeeds 1 time in 41. Every wrong guess locks the challenge, so rate-limit
+challenges per client. More planted candidates make both much harder: with 4 of
+24, a bot needs 20 of 24 evaluations and a guess succeeds 1 time in 10,626.
 
 ## Known limitations
 

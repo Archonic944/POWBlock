@@ -16,8 +16,8 @@ export function evaluateBatch(p, cands) {
 export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [cand])[0] });
 
 export const DEFAULTS = {
-  candidates: 24,
-  plantedCount: 4,
+  candidates: 41,
+  plantedCount: 1,
   size: 512,              // S: float size in px; work is S^2 * rounds
   rounds: 8,
   frame: 64,              // right and bottom frame width; offsets are 1..63, never negative
