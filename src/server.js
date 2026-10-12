@@ -57,10 +57,15 @@ export function createPowServer({
     c.waiters.splice(0).forEach(fn => fn(true));
   }
 
+  // Challenge pages repeat the same digest filters in every candidate's SVG, about 13 KB
+  // apart from the next copy: gzip (32 KB window) finds most of it, brotli's larger window
+  // all of it (about 31 KB per page against 105 KB with gzip). Browsers offer br over HTTPS.
   function send(req, res, status, headers, body) {
-    const gzip = body && body.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
-    const payload = gzip ? zlib.gzipSync(body) : body;
-    res.writeHead(status, { 'cache-control': 'no-store', ...(gzip ? { 'content-encoding': 'gzip' } : {}), ...headers });
+    const accept = req.headers['accept-encoding'] ?? '', big = body && body.length > 1024;
+    const encoding = big && /\bbr\b/.test(accept) ? 'br' : big && /\bgzip\b/.test(accept) ? 'gzip' : null;
+    const payload = encoding === 'br' ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+      : encoding === 'gzip' ? zlib.gzipSync(body) : body;
+    res.writeHead(status, { 'cache-control': 'no-store', ...(encoding ? { 'content-encoding': encoding } : {}), ...headers });
     res.end(payload);
   }
 

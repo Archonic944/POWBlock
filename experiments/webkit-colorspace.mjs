@@ -1,3 +1,5 @@
+// Probes the chain as it was before the torus and the digest (commit 9560cfd), whose
+// structure it rebuilds; experiments/stage-probe.mjs covers the current chain.
 // Which part of the chain makes WebKit round-trip values through 8-bit linearRGB?
 // Renders the flood map + first displacement in variants and compares with the model.
 // Usage: node experiments/webkit-colorspace.mjs <engine>

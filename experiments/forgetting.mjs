@@ -1,3 +1,5 @@
+// Probes the chain as it was before the torus and the digest (commit 9560cfd), whose
+// structure it rebuilds; experiments/stage-probe.mjs covers the current chain.
 // Does the chain forget its early rounds? Runs the model's round function twice per
 // candidate: once from the real first input and once from a first input whose blue
 // channel is permuted (the map and the blend source stay the same), and counts final

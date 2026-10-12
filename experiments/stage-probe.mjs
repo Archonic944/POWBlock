@@ -1,32 +1,35 @@
 // Per-stage comparison of each engine's filter raster with the integer model, for the
-// chain as puzzle.js builds it: the flood-built map, then two rounds of displacement,
-// difference blend and color matrix, and finally the alpha of the full chain.
+// SVG as puzzle.js builds it, at 128 px (a 64 px interior torus and a 64 px frame): the
+// flood-built map, the source, every primitive of the first two rounds, the chain's
+// result V, the image after each digest level but the last, and the final shape's alpha.
+// RGB is compared where the model's alpha is 255, alpha everywhere.
 // Usage: node experiments/stage-probe.mjs [chromium|firefox|webkit|ff:<firefox path> ...]
 import { launch, readSvg } from './engines.mjs';
-import { deriveParams, candidateSvg, floodMap, FOLD_TABLE } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, alphaOf, matrixValue, shapeAlpha, fold } from '../src/raster/model.js';
+import { deriveParams, candidateSvg, chainFilter, digestFilters } from '../src/raster/puzzle.js';
+import { sourcePixels, runChain, reduce, reductionLevels, finalImage, shapeAlpha, matrixValue, integerMatrix, fold } from '../src/raster/model.js';
 
 const T = 128;
-const p = deriveParams('probe', 'x'), cand = p.cands[0];
-const src = sourcePixels(cand, T, p.frame);
+const p0 = deriveParams('probe', 'x'), p = { ...p0, size: T }, cand = p.cands[0];
+const I = T - p.frame, src = sourcePixels(cand, T);
+const interior = img => { const out = new Uint8Array(T * T * 4); for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * T + x) * 4; out.set(img.subarray(i, i + 3), i); out[i + 3] = 255; } return out; };
 
+// Model images for the first two rounds, primitive by primitive.
 function stages() {
-  const map = new Uint8Array(src); for (let i = 2; i < map.length; i += 4) map[i] = 0;
-  const out = [['map', map], ['source', src]];
-  let cur = src;
+  const map = interior(src); for (let i = 2; i < map.length; i += 4) map[i] = 0;
+  const out = [['map', map], ['source', interior(src)]];
+  let cur = interior(src);
   p.matrices.slice(0, 2).forEach((m, r) => {
+    const tiled = new Uint8Array(T * T * 4);
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = (y * T + x) * 4, j = ((y % I) * T + x % I) * 4; tiled.set(cur.subarray(j, j + 4), i); }
+    out.push([`r${r} wrap`, tiled]);
     const d = new Uint8Array(T * T * 4);
-    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
-      const i = (y * T + x) * 4, sx = x + 2 * src[i] - 255, sy = y + 2 * src[i + 1] - 255;
-      if (sx >= 0 && sx < T && sy >= 0 && sy < T) { const j = (sy * T + sx) * 4; d[i] = cur[j]; d[i + 1] = cur[j + 1]; d[i + 2] = cur[j + 2]; d[i + 3] = 255; }
-    }
+    for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * T + x) * 4, j = ((y + 2 * src[i + 1] - 255) * T + x + 2 * src[i] - 255) * 4; d.set(tiled.subarray(j, j + 3), i); d[i + 3] = 255; }
     out.push([`r${r} displace`, d]);
     const b = new Uint8Array(T * T * 4);
-    for (let i = 0; i < T * T * 4; i += 4) { for (let c = 0; c < 3; c++) b[i + c] = Math.abs(d[i + c] - src[i + c]); b[i + 3] = 255; }
+    for (let i = 0; i < T * T * 4; i += 4) if (d[i + 3]) { for (let c = 0; c < 3; c++) b[i + c] = Math.abs(d[i + c] - src[i + c]); b[i + 3] = 255; }
     out.push([`r${r} blend`, b]);
-    const e = m.map(v => Math.round(v * 2)), bias = [4, 9, 14].map(k => 2 * Math.floor(m[k] * 255));
-    const c = new Uint8Array(T * T * 4);
-    for (let i = 0; i < T * T * 4; i += 4) { for (let k = 0; k < 3; k++) c[i + k] = matrixValue(e[k * 5] * b[i] + e[k * 5 + 1] * b[i + 1] + e[k * 5 + 2] * b[i + 2] + bias[k]); c[i + 3] = 255; }
+    const { e, b: bias } = integerMatrix(m), c = new Uint8Array(T * T * 4);
+    for (let i = 0; i < T * T * 4; i += 4) if (b[i + 3]) { for (let k = 0; k < 3; k++) c[i + k] = matrixValue(e[k][0] * b[i] + e[k][1] * b[i + 1] + e[k][2] * b[i + 2] + bias[k]); c[i + 3] = 255; }
     out.push([`r${r} matrix`, c]);
     const f = c.map((v, i) => i % 4 === 3 ? v : fold(v));
     out.push([`r${r} fold`, f]);
@@ -35,49 +38,39 @@ function stages() {
   return out;
 }
 
-// SVG for the chain truncated after `n` primitives (0 = the map itself, 1 = source).
-function svgUpTo(n) {
-  const small = { ...p, size: T };
-  let chain = floodMap(small, cand), k = 0;
-  const prims = [i => `<feOffset in="SourceGraphic" dx="0" dy="0" result="s0"/>`];
-  p.matrices.slice(0, 2).forEach(m => {
-    prims.push(i => `<feDisplacementMap in="s${i}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${i + 1}"/>`);
-    prims.push(i => `<feBlend in="s${i}" in2="SourceGraphic" mode="difference" result="s${i + 1}"/>`);
-    prims.push(i => `<feColorMatrix in="s${i}" type="matrix" values="${m.map(x => +x.toFixed(9)).join(' ')}" result="s${i + 1}"/>`);
-    prims.push(i => `<feComponentTransfer in="s${i}" result="s${i + 1}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`);
-  });
-  for (let i = 0; i < n; i++) chain += prims[i](i - 1);
-  if (n === 0) chain += `<feOffset in="map" dx="0" dy="0"/>`;
-  return candidateSvg(small, cand)
-    .replace(/<filter id="x"([^>]*)>.*?<\/filter>/s, `<filter id="x"$1>${chain}</filter>`)
-    .replace(/<clipPath.*?<\/clipPath>/s, '').replace('<g clip-path="url(#k)">', '<g>');
+// The chain filter truncated after `n` of its primitives past the map (0 = the map itself).
+function chainUpTo(n) {
+  const full = chainFilter(p, cand);
+  const body = full.replace(/^<filter[^>]*>|<\/filter>$/g, '');
+  const mapEnd = body.indexOf('<feOffset in="SourceGraphic"');
+  const prims = body.slice(mapEnd).match(/<fe(?:ComponentTransfer.*?<\/feComponentTransfer>|[A-Za-z]+[^>]*\/>)/g);
+  const chain = body.slice(0, mapEnd) + (n === 0 ? '<feOffset in="map" dx="0" dy="0"/>' : prims.slice(0, n).join('').replace(/ result="[^"]*"\/>$/, '/>').replace(/ result="[^"]*">(<feFunc[^]*<\/feComponentTransfer>)$/, '>$1'));
+  return candidateSvg(p, cand, { levels: 0, clip: false }).replace(/<filter id="x"([^>]*)>.*?<\/filter>/s, `<filter id="x"$1>${chain}</filter>`);
+}
+
+function compare(name, got, want) {
+  let bad = 0, maxd = 0; const ex = [];
+  for (let i = 0; i < T * T * 4; i++) {
+    const c = i % 4; if (c !== 3 && want[i - c + 3] !== 255) continue;
+    const d = got[i] - want[i]; if (!d) continue;
+    bad++; maxd = Math.max(maxd, Math.abs(d)); if (ex.length < 3) ex.push(`(${(i >> 2) % T},${(i >> 2) / T | 0},c${c}: got ${got[i]} want ${want[i]})`);
+  }
+  console.log(`${name.padEnd(12)} values differing ${bad}${bad ? ` max ${maxd} ${ex.join(' ')}` : ''}`);
+  if (bad) process.exitCode = 1;
 }
 
 const which = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit'];
-const model = stages();
+const model = stages(), levels = reductionLevels(T, p.frame);
+const V = runChain(src, T, p.frame, p.matrices);
 for (const name of which) {
   const browser = await launch(name); const page = await browser.newPage();
   console.log(`== ${name} ${browser.version}`);
-  for (let n = 0; n < model.length; n++) {
-    const got = await readSvg(page, svgUpTo(n), T);
-    const want = model[n][1];
-    let bad = 0, maxd = 0, ex = []; const hist = {};
-    for (let i = 0; i < T * T * 4; i++) { if (i % 4 === 3) continue; const d = got[i] - want[i]; if (d) { bad++; maxd = Math.max(maxd, Math.abs(d)); hist[d] = (hist[d] || 0) + 1; if (ex.length < 3) ex.push(`(${(i >> 2) % T},${(i >> 2) / T | 0},c${i % 4}: got ${got[i]} want ${want[i]})`); } }
-    const top = Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([d, c]) => `${d}:${c}`).join(' ');
-    if (bad) {
-      const alpha = {}, pairs = {}, perC = [0, 0, 0];
-      for (let i = 0; i < T * T * 4; i += 4) { alpha[got[i + 3]] = (alpha[got[i + 3]] || 0) + 1; for (let c = 0; c < 3; c++) if (got[i + c] !== want[i + c]) { perC[c]++; const k = `${want[i + c]}->${got[i + c]}`; pairs[k] = (pairs[k] || 0) + 1; } }
-      console.log('  alpha', alpha, 'per channel', perC, 'value pairs', Object.entries(pairs).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => `${k}:${v}`).join(' '));
-    }
-    console.log(`${model[n][0].padEnd(12)} channels differing ${bad}/${T * T * 3}${bad ? ` max ${maxd} diffs ${top} ${ex.join(' ')}` : ''}`);
-    if (bad) process.exitCode = 1;
-  }
-  // Alpha of the full chain at 128 px.
-  const got = await readSvg(page, candidateSvg({ ...p, size: T }, cand), T);
-  const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices, p.select);
-  let exact = 0, near = 0;
-  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k, p.frame), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; }
-  console.log(`full chain   alpha exact ${exact}/${T * T}, within 2: ${near}`);
+  for (let n = 0; n < model.length; n++) compare(model[n][0], await readSvg(page, chainUpTo(n), T), model[n][1]);
+  compare('V', await readSvg(page, candidateSvg(p, cand, { levels: 0, clip: false }), T), V);
+  for (let l = 1; l < digestFilters(p).length; l++) compare(`level ${l}`, await readSvg(page, candidateSvg(p, cand, { levels: l, clip: false }), T), reduce(V, T, levels.slice(0, l)).img);
+  const got = await readSvg(page, candidateSvg(p, cand), T), { alpha } = finalImage(p, cand, T);
+  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === shapeAlpha(alpha, T, k, p.frame)) exact++;
+  console.log(`shape        alpha exact ${exact}/${T * T}`);
   if (exact !== T * T) process.exitCode = 1;
   await page.close(); await browser.close();
 }

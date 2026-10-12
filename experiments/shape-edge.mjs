@@ -5,13 +5,13 @@
 // Usage: node experiments/shape-edge.mjs <engine>
 import { launch, readSvg } from './engines.mjs';
 import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, rightmost, shapeAlpha } from '../src/raster/model.js';
+import { finalImage, rightmost, shapeAlpha } from '../src/raster/model.js';
 const browser = await launch(process.argv[2]);
 const page = await browser.newPage();
 const p = deriveParams('validate', 'r0');
 for (const ci of [4, 0]) {
   const cand = p.cands[ci], S = p.size;
-  const out = runChain(sourcePixels(cand, S, p.frame), S, p.matrices, p.select);
+  const { alpha: out } = finalImage(p, cand, S);
   const got = await readSvg(page, candidateSvg(p, cand), S);
   let bad = 0; for (let k = 0; k < S * S; k++) if (got[k * 4 + 3] !== shapeAlpha(out, S, k, p.frame)) bad++;
   const maxx = rightmost(out, S, p.frame);

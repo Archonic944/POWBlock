@@ -236,7 +236,11 @@ uses anchors. The costs below were measured before that; with the fold, a
 browser spends 53 to 64 ms per candidate and the optimized bot 12 to 15 ms. The
 per-candidate threshold and its calibration run are gone too: the shape is now the
 pixels whose final red and green values fall in fixed sets, so the server never
-evaluates a decoy.
+evaluates a decoy. Since then the chain runs on a 448 by 448 torus with a
+permutation field and a digest of the whole result enters every shape pixel
+(README, "Why every pixel counts"), so the cheapest exact bot does all of the
+browser's node evaluations: about 15 ms per candidate against 82 ms in Chromium 141
+and 56 ms in Firefox 157.
 
 The one engine kernel that escapes the interpreter gap is Skia's SVG filter
 pipeline, reachable from CSS through `shape-outside: url(svg)`: Blink rasterizes the
@@ -276,12 +280,18 @@ every pixel at 128 px, every paragraph height at 512 px, and every beacon.
 
 **Shortcuts found and answered.** A bot can compute one final pixel from its eight
 ancestors alone, and it only needs each row's rightmost included pixel, so it can
-scan rows from the right and stop. With about one included pixel per row the scan
-covers most of the row, and four stacked paragraphs make the readout depend on rows
-throughout the image, so the bot evaluates about 90% of the pixels. (Measured
-later on the current design, `experiments/bot-path.c`: such a bot evaluates about
-21% of the interior pixels and needs about 5 ms per candidate, against 13 ms for
-whole images and 52 to 69 ms in a browser.) Blink
+scan rows from the right and stop. The estimate here was once that the scan covers
+most of each row and the bot evaluates about 90% of the pixels. That was wrong. The
+paragraphs reach only the top 130 to 250 rows, and on secrets that select pixels the
+scan touched 28 to 32% of the interior, about 7 ms per candidate. Counting nodes
+rather than pixels, the pixels it touched needed only 14 to 17% of the browser's
+node evaluations, because paths drift right and down and random rectangles let
+paths merge. (An earlier measurement of 21% used a secret whose selecting matrix
+had equal red and green rows and selected nothing.) The answer has two parts. A
+digest folds the whole interior into one pixel that enters every shape pixel, so
+every interior pixel is needed; that alone left 41 to 43%. The chain then runs on
+the interior as a torus whose field is a permutation, so every node lies on exactly
+one needed path and the bound is 100% (`experiments/bot-path.c` counts it). Blink
 rasterizes once per float, so a candidate gets exactly one float; a second float
 would double the client's cost and not the bot's. Blink ignores the image's last
 column, and a grid item would contain its floats, both of which the model and the
