@@ -84,6 +84,8 @@ one Firefox rule:
 npm install
 npm run serve            # http://localhost:8080
                          # add ?show to the URL to watch the puzzle render
+                         # /?debug: no refresh; the server prints the browser's
+                         # measurements next to the model's for every candidate
 npm test                 # Chromium tests, client has JavaScript disabled
 npm run validate         # compare the model with Chromium on 10 puzzles
 ```

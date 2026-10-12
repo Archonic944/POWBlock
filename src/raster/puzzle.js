@@ -240,9 +240,11 @@ export function candidateSvg(p, cand) {
 // takes that height, a child reads it with cqh, and a style query fires the beacon.
 // No anchor positioning: WebKit (Safari 26) does not evaluate container queries
 // against the laid-out size of an anchor-positioned container.
-export function renderCandidate(p, n, beaconPrefix, show = false) {
+export function renderCandidate(p, n, beaconPrefix, show = false, debugPrefix = null) {
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
-  const reader = j => `<r-c class="j${j}"><r-t style="--o:${p.offsets[n][j]}px;--u:${unloadedReadout(p, j)}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`;
+  // Debug pages: each reader also reports its reading in binary, one request per set bit.
+  const bits = j => debugPrefix ? Array.from({ length: DEBUG_BITS }, (_, k) => `<r-y class="k${k}" style="--y:url(${debugPrefix}${n}-${j}-${k}.gif)"></r-y>`).join('') : '';
+  const reader = j => `<r-c class="j${j}"><r-t style="--o:${p.offsets[n][j]}px;--u:${unloadedReadout(p, j)}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x>${bits(j)}</r-t></r-c>`;
   let body = '<r-g><i></i><br></r-g>';
   p.paragraphs.forEach((ws, j) => {
     let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`;
@@ -268,7 +270,30 @@ function firefoxZoomRules() {
   return css;
 }
 
-export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser', show = false } = {}) {
+// Debug pages (see debugCss) report every reading as DEBUG_BITS bits; readings stay
+// below S + 1 + 4 * 24 + 1 = 610 at the default size.
+const DEBUG_BITS = 10;
+
+// Debug pages: every reader computes its reading in binary into --c0..--c9, and each set
+// bit requests <debugPrefix><n>-<j>-<k>.gif, behind the same gate as the beacons so a
+// layout made before the shape loads reports nothing. Bit k is floor((reading + 1/4) / 2^k) mod 2,
+// rounded so that the float error of Firefox's zoom cannot flip it. A last element
+// requests dpr-<n>.gif for the n in 60/n that matches the device pixel ratio.
+function debugCss(debugPrefix) {
+  const css = [`r-y{display:block;width:1px;height:1px}`, `r-z{display:block;width:1px;height:1px}`];
+  for (let k = 0; k < DEBUG_BITS; k++) {
+    css.push(`@property --c${k}{syntax:"<length>";inherits:false;initial-value:-1px}`);
+    css.push(`r-t{--c${k}:round(mod(round(down, (round(100cqh, 1px) + 0.25px) / ${2 ** k}, 1px), 2px), 1px)}`);
+    css.push(`@container style(--c${k}: 1px) and style(--g: 1px){r-y.k${k}{background-image:var(--y)}}`);
+  }
+  for (let n = 10; n <= 150; n++) {
+    const d = 60 / n;
+    css.push(`@media (min-resolution:${(d - 1e-4).toFixed(5)}dppx) and (max-resolution:${(d + 1e-4).toFixed(5)}dppx){r-z{background-image:url(${debugPrefix}dpr-${n}.gif)}}`);
+  }
+  return css;
+}
+
+export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = false, debugPrefix = null } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
   const W = p.paragraphWidth, S = p.size;
@@ -310,6 +335,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // WebKit rasterize the shape at CSS pixels and need nothing.
     `@supports (-moz-appearance:none){${firefoxZoomRules()}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
+    ...(debugPrefix ? debugCss(debugPrefix) : []),
     ...(show ? [
       `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
       `body{max-width:none}`,
@@ -326,9 +352,13 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +
     `<title>${title}</title><style>\n${css}\n</style></head><body><h1>${title}</h1>` +
     `<p>This page does a short amount of rendering work in your browser. It needs no JavaScript and continues automatically.</p>` +
-    `<p><a href="${refresh ? refresh.url : '#'}">Continue</a></p>` +
+    `<p><a href="${continueUrl ?? (refresh ? refresh.url : '#')}">Continue</a></p>` +
+    (debugPrefix ? `<p>Debug mode: this page does not refresh. The server prints a report a few seconds after the last request; then click Continue.</p><r-z></r-z>` : '') +
     (show ? `<p>Each tile is one candidate. Blue bars are the four readout paragraphs wrapping around the float, black dots trace the rest of the shape's edge, and a box turns green when that paragraph's beacon fires.</p>` : '') +
-    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show)).join('')}</div></body></html>`;
+    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix)).join('')}</div></body></html>`;
 }
 
-export const puzzle = { deriveParams, restoreParams, renderPage, hits, beacons, parts: p => p.paragraphs.length };
+// The model's readings for candidate n, as its readers measure them (for debug reports).
+export const readings = (p, n) => readouts(evaluateCandidate(p, p.cands[n - 1]).heights);
+
+export const puzzle = { deriveParams, restoreParams, renderPage, hits, beacons, readings, parts: p => p.paragraphs.length };

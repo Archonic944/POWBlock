@@ -37,7 +37,8 @@ for (const dpr of dprs.length ? dprs.map(Number) : [1]) {
 
   // The noscript flow against a live server.
   const events = [];
-  const server = createPowServer({ puzzle: puzzles.raster, secret: SECRET, config: { candidates: 12, plantedCount: 2 }, log: (...a) => events.push(a) });
+  // The noscript flow uses the default puzzle, so its size and timing match production.
+  const server = createPowServer({ puzzle: puzzles.raster, secret: SECRET, log: (...a) => events.push([...a, Date.now()]) });
   await new Promise(r => server.listen(0, r));
   const base = `http://localhost:${server.address().port}`;
   const b2 = await launch(name, { dpr, javaScriptEnabled: false });
@@ -48,7 +49,7 @@ for (const dpr of dprs.length ? dprs.map(Number) : [1]) {
   while (Date.now() - t0 < 60_000) { title = await page2.title().catch(() => ''); if (title === 'Welcome') break; await new Promise(r => setTimeout(r, 100)); }
   const passed = title === 'Welcome' && events.filter(e => e[0] === 'issued').length === 1;
   allOk &&= passed;
-  console.log(`noscript pass: ${passed ? `OK in ${Date.now() - t0} ms` : 'FAIL'} (title "${title}", events ${events.map(e => e[0]).join(',')})`);
+  console.log(`noscript pass: ${passed ? `OK in ${Date.now() - t0} ms` : 'FAIL'} (title "${title}", events ${events.map(e => `${e[0]}@${e.at(-1) - t0}ms`).join(',')})`);
   await page2.close(); await b2.close();
   server.close();
 }

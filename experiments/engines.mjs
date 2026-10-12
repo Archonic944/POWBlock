@@ -13,7 +13,8 @@ export async function launch(name, { dpr = 1, javaScriptEnabled = true } = {}) {
     const executablePath = name === 'ff' ? process.env.FIREFOX_PATH : name.slice(3);
     const puppeteer = (await import('puppeteer-core')).default;
     const browser = await puppeteer.launch({
-      browser: 'firefox', executablePath, headless: true,
+      // On macOS, run in a real window: real users get GPU compositing, headless does not.
+      browser: 'firefox', executablePath, headless: process.platform !== 'darwin',
       extraPrefsFirefox: { 'layout.css.devPixelsPerPx': String(dpr), 'javascript.enabled': javaScriptEnabled },
     });
     const version = await browser.version();

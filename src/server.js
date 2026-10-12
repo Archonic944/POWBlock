@@ -66,7 +66,10 @@ export function createPowServer({
 
   let poolIter = pool ? pool[Symbol.iterator]() : null;
 
-  function issueChallenge(req, res, show = false) {
+  // /?debug: a page that does not refresh and reports what the browser measured. The
+  // server prints a report comparing it with the model (debugReport) a few seconds after
+  // the last request for the challenge, and again on /continue.
+  function issueChallenge(req, res, { show = false, debug = false } = {}) {
     const entry = poolIter ? poolIter.next() : { done: true };
     if (entry.done) poolIter = null;
     const nonce = entry.done ? newNonce() : entry.value.nonce;
@@ -74,9 +77,13 @@ export function createPowServer({
     challenges.set(nonce, {
       params, planted: new Set(params.planted), issued: Date.now(), hits: new Set(), seen: new Set(),
       parts: new Map(), locked: false, solved: false, waiters: [],
+      debug: debug ? { bits: new Map(), dpr: null, beacons: [], ua: req.headers['user-agent'] ?? '', timer: null } : null,
     });
-    const html = puzzle.renderPage(params, { refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` }, show });
-    log('issued', nonce);
+    const continueUrl = `/continue?c=${nonce}`;
+    const html = puzzle.renderPage(params, debug
+      ? { continueUrl, show: true, debugPrefix: `/dbg/${nonce}/` }
+      : { refresh: { delay: refreshDelaySec, url: continueUrl }, show });
+    log('issued', nonce, debug ? '(debug page)' : '');
     send(req, res, 200, {
       'content-type': 'text/html; charset=utf-8',
       // Binds the challenge to this browser so a solved nonce cannot be handed to another client.
@@ -90,6 +97,7 @@ export function createPowServer({
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = challenges.get(nonce);
+    if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); log('beacon', nonce, `${n}-${part}`, cookies.pow_c === nonce ? '' : '(cookie does not match)'); scheduleReport(nonce, c); }
     if (!c || c.solved || c.locked || cookies.pow_c !== nonce || c.seen.has(n)) return;
     const total = puzzle.parts ? puzzle.parts(c.params) : 1;
     if (total > 1) {
@@ -115,6 +123,39 @@ export function createPowServer({
     log('false-claim', nonce, n);
   }
 
+  function handleDebug(req, res, nonce, name) {
+    send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
+    const c = challenges.get(nonce);
+    if (!c?.debug) return;
+    const bit = name.match(/^(\d+)-(\d+)-(\d+)$/), dpr = name.match(/^dpr-(\d+)$/);
+    if (bit) { const key = `${bit[1]}-${bit[2]}`; c.debug.bits.set(key, (c.debug.bits.get(key) ?? 0) | (1 << Number(bit[3]))); }
+    if (dpr) c.debug.dpr = Number(dpr[1]);
+    scheduleReport(nonce, c);
+  }
+  function scheduleReport(nonce, c) {
+    clearTimeout(c.debug.timer);
+    c.debug.timer = setTimeout(() => log('debug-report', nonce, '\n' + debugReport(nonce, c)), 3000);
+    c.debug.timer.unref();
+  }
+  // The browser's readings next to the model's, per candidate.
+  function debugReport(nonce, c) {
+    const p = c.params, J = p.paragraphs.length, d = c.debug, lines = [];
+    lines.push(`user agent: ${d.ua}`);
+    lines.push(`device pixel ratio: ${d.dpr ? `60/${d.dpr} = ${(60 / d.dpr).toFixed(4)}` : 'no 60/n ratio matched'}`);
+    lines.push(`planted: ${p.planted.join(', ')}; beacons received: ${d.beacons.length ? d.beacons.join(' ') : 'none'}`);
+    let match = 0, silent = 0;
+    for (let n = 1; n <= p.candidates; n++) {
+      const model = puzzle.readings(p, n), got = Array.from({ length: J }, (_, j) => d.bits.get(`${n}-${j}`) ?? 0);
+      const same = model.every((v, j) => v === got[j]);
+      if (same) match++;
+      if (got.every(v => v === 0)) silent++;
+      lines.push(`candidate ${String(n).padStart(2)}${c.planted.has(n) ? ' (planted)' : '          '}: model ${model.join('/')}  browser ${got.join('/')}  ${same ? 'ok' : 'MISMATCH'}`);
+    }
+    lines.push(`${match} of ${p.candidates} candidates match the model; ${silent} reported nothing (0 means no bits arrived)`);
+    lines.push(`challenge state: ${c.solved ? 'solved' : c.locked ? 'locked by a false claim' : 'not solved'}`);
+    return lines.join('\n');
+  }
+
   // The meta refresh only fires after the page's load event, and the beacon images are
   // part of that load, so by now every beacon has been sent. Wait briefly for any
   // still in transit, then decide.
@@ -124,6 +165,7 @@ export function createPowServer({
       const grace = new Promise(r => setTimeout(r, continueGraceMs));
       await Promise.race([grace, new Promise(r => c.waiters.push(r))]);
     }
+    if (c?.debug) { clearTimeout(c.debug.timer); log('debug-report', nonce, '\n' + debugReport(nonce, c)); }
     const solved = Boolean(c?.solved);
     if (solved && !c.locked && cookies.pow_c === nonce) {
       challenges.delete(nonce);  // single use
@@ -140,9 +182,12 @@ export function createPowServer({
     const cookies = parseCookies(req.headers.cookie);
     const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)(?:-(\d+))?\.gif$/);
     if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), beacon[3] === undefined ? 0 : Number(beacon[3]), cookies);
+    const dbg = url.pathname.match(/^\/dbg\/([\w-]+)\/([\w-]+)\.gif$/);
+    if (dbg) return handleDebug(req, res, dbg[1], dbg[2]);
     if (url.pathname === '/continue') return void handleContinue(req, res, url.searchParams.get('c'), cookies);
     if (url.pathname === '/favicon.ico') return send(req, res, 404, {}, null);
-    if (!hasPass(cookies)) return issueChallenge(req, res, url.searchParams.has("show"));
+    if (url.searchParams.has('debug')) return issueChallenge(req, res, { debug: true });
+    if (!hasPass(cookies)) return issueChallenge(req, res, { show: url.searchParams.has('show') });
     send(req, res, 200, { 'content-type': 'text/html; charset=utf-8' },
       Buffer.from('<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p>'));
   });
