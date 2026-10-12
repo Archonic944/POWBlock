@@ -28,7 +28,6 @@ export const DEFAULTS = {
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
   paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
   linesPerParagraph: 24,
-  expand: 13,             // A: multiplier on each height
   period: 7,              // P: modulus per paragraph beacon (see plant)
 };
 
@@ -137,9 +136,10 @@ export function restoreParams(secret, entry, overrides = {}) {
 }
 
 const mod = (x, m) => ((x % m) + m) % m;
-const residue = (p, h) => mod(-h * p.expand, p.period);
-// What reader j reads on the layout made before the shape image loads (see renderPage).
-const unloadedReadout = (p, j) => p.size + 1 + p.linesPerParagraph * (j + 1);
+// Reader j's reading on a layout made after the shape loads lies in readingRange: at least
+// the probe line plus 24 lines per paragraph, at most one less than U_j, the reading
+// before the shape loads (see renderPage).
+const readingRange = (p, j) => [1 + p.linesPerParagraph * (j + 1), p.size + p.linesPerParagraph * (j + 1)];
 
 // Evaluates the planted candidates, all in one batch, then sets the offsets. Decoys
 // are never evaluated.
@@ -162,13 +162,13 @@ function plant(p, next) {
   for (let n = 1; n <= N; n++) p.offsets[n] = p.paragraphs.map(() => next(p.period));
   p.planted = [...plantedSet].sort((a, b) => a - b);
   p.plantEvaluations = p.planted.length;
-  plantedOrder.forEach((n, k) => { p.offsets[n] = readouts(heights[k]).map(h => residue(p, h)); });
+  plantedOrder.forEach((n, k) => { p.offsets[n] = readouts(heights[k]).map(h => mod(h, p.period)); });
 }
 
 // Which beacons candidate n fires once loaded, as a list of booleans.
 export function beacons(p, n) {
   const { heights } = evaluateCandidate(p, p.cands[n - 1]);
-  return readouts(heights).map((h, j) => mod(h * p.expand + p.offsets[n][j], p.period) === 0);
+  return readouts(heights).map((h, j) => mod(h, p.period) === p.offsets[n][j]);
 }
 export const hits = (p, n) => beacons(p, n).every(Boolean);
 
@@ -244,7 +244,7 @@ export function renderCandidate(p, n, beaconPrefix, show = false, debugPrefix = 
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
   // Debug pages: each reader also reports its reading in binary, one request per set bit.
   const bits = j => debugPrefix ? Array.from({ length: DEBUG_BITS }, (_, k) => `<r-y class="k${k}" style="--y:url(${debugPrefix}${n}-${j}-${k}.gif)"></r-y>`).join('') : '';
-  const reader = j => `<r-c class="j${j}"><r-t style="--o:${p.offsets[n][j]}px;--u:${unloadedReadout(p, j)}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x>${bits(j)}</r-t></r-c>`;
+  const reader = j => `<r-c class="j${j}" style="container-name:q${p.offsets[n][j]}-${j}${debugPrefix ? ` d${j}` : ''}"><r-x style="--b:url(${beaconPrefix}${n}-${j}.gif)"></r-x>${bits(j)}</r-c>`;
   let body = '<r-g><i></i><br></r-g>';
   p.paragraphs.forEach((ws, j) => {
     let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`;
@@ -274,22 +274,45 @@ function firefoxZoomRules() {
 // below S + 1 + 4 * 24 + 1 = 610 at the default size.
 const DEBUG_BITS = 10;
 
-// Debug pages: every reader computes its reading in binary into --c0..--c9, and each set
-// bit requests <debugPrefix><n>-<j>-<k>.gif, behind the same gate as the beacons so a
-// layout made before the shape loads reports nothing. Bit k is floor((reading + 1/4) / 2^k) mod 2,
-// rounded so that the float error of Firefox's zoom cannot flip it. A last element
-// requests dpr-<n>.gif for the n in 60/n that matches the device pixel ratio.
-function debugCss(debugPrefix) {
+// Debug pages: bit k of reader j's reading requests <debugPrefix><n>-<j>-<k>.gif, through
+// a size query over the readings (below the gate) that have bit k set, in runs. A last
+// element requests dpr-<n>.gif for the n in 60/n that matches the device pixel ratio.
+function debugCss(p, debugPrefix) {
   const css = [`r-y{display:block;width:1px;height:1px}`, `r-z{display:block;width:1px;height:1px}`];
-  for (let k = 0; k < DEBUG_BITS; k++) {
-    css.push(`@property --c${k}{syntax:"<length>";inherits:false;initial-value:-1px}`);
-    css.push(`r-t{--c${k}:round(mod(round(down, (round(100cqh, 1px) + 0.25px) / ${2 ** k}, 1px), 2px), 1px)}`);
-    css.push(`@container style(--c${k}: 1px) and style(--g: 1px){r-y.k${k}{background-image:var(--y)}}`);
-  }
+  p.paragraphs.forEach((_, j) => {
+    const [lo, hi] = readingRange(p, j);
+    for (let k = 0; k < DEBUG_BITS; k++) {
+      const runs = [];
+      for (let h = lo; h <= hi; h++) if (h >> k & 1) { if (runs.length && runs.at(-1)[1] === h - 1) runs.at(-1)[1] = h; else runs.push([h, h]); }
+      if (runs.length) css.push(`@container d${j} ${runs.map(([a, b]) => `(${a - 0.5}px<height<${b + 0.5}px)`).join(' or ')}{r-y.k${k}{background-image:var(--y)}}`);
+    }
+  });
   for (let n = 10; n <= 150; n++) {
     const d = 60 / n;
     css.push(`@media (min-resolution:${(d - 1e-4).toFixed(5)}dppx) and (max-resolution:${(d + 1e-4).toFixed(5)}dppx){r-z{background-image:url(${debugPrefix}dpr-${n}.gif)}}`);
   }
+  return css;
+}
+
+// The beacon rules: a reader whose container name is q<r>-<j> fires when its height is
+// one of the readings for paragraph j that leave remainder r mod the period, all below
+// the gate U_j. Each reading is matched by a range of +-0.5px, which also absorbs the
+// float error of Firefox's zoom (size queries see the page's own pixels under zoom).
+// The rules depend only on the configuration, so they are built once per body.
+const beaconCssCache = new Map();
+function beaconCss(p, body) {
+  const key = JSON.stringify([p.size, p.period, p.linesPerParagraph, p.paragraphs.length, body]);
+  if (beaconCssCache.has(key)) return beaconCssCache.get(key);
+  const css = [];
+  p.paragraphs.forEach((_, j) => {
+    const [lo, hi] = readingRange(p, j);
+    for (let r = 0; r < p.period; r++) {
+      const terms = [];
+      for (let h = lo; h <= hi; h++) if (h % p.period === r) terms.push(`(${h - 0.5}px<height<${h + 0.5}px)`);
+      css.push(`@container q${r}-${j} ${terms.join(' or ')}{${body}}`);
+    }
+  });
+  beaconCssCache.set(key, css);
   return css;
 }
 
@@ -298,10 +321,8 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
   const W = p.paragraphWidth, S = p.size;
   const css = [
-    `@property --w{syntax:"<length>";inherits:false;initial-value:-1px}`,
-    `@property --g{syntax:"<length>";inherits:false;initial-value:-1px}`,
     `.pow{position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden}`,
-    `r-k,r-q,r-w,r-g,r-p,r-f,r-c,r-t,r-x{display:block}`,
+    `r-k,r-q,r-w,r-g,r-p,r-f,r-c,r-x{display:block}`,
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
     `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:0.5}`,
@@ -319,15 +340,12 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // plain S x S box that leaves only W - S beside it, so the probe goes to row S and
     // every later line fits on the next row: reader j reads exactly U_j = S + 1 + 24(j+1).
     // Once loaded, every line sits at least one row higher than that, so reader j reads
-    // at most U_j - 1. --g is 1px exactly when the reading is below U_j, and a beacon
-    // needs it, so no beacon fires on a layout made before the shape loaded.
+    // at most U_j - 1. The beacon rules list readings below U_j only, so no beacon fires
+    // on a layout made before the shape loaded.
     `r-g>i{display:inline-block;width:${S}px;height:1px;vertical-align:top}`,
-    // --w is 0 exactly when 13 * reading + offset is a multiple of the period. Shifting by
-    // half a period before the mod and rounding after keeps that exact under the zoom
-    // below, where lengths are fractions like 0.8 that floats cannot hold exactly.
-    `r-t{--w:round(mod(round(100cqh, 1px) * ${p.expand} + var(--o) + ${p.period / 2}px, ${p.period}px) - ${p.period / 2}px, 1px);--g:clamp(0px, var(--u) - round(100cqh, 1px), 1px)}`,
     `r-x{width:1px;height:1px}`,
-    `@container style(--w: 0px) and style(--g: 1px){r-x{background-image:var(--b)}}`,
+    // The readout uses size container queries only (Chrome 105, Firefox 110, Safari 16).
+    ...beaconCss(p, `r-x{background-image:var(--b)}`),
     // Firefox rasterizes the shape at device pixels (nsFloatManager CreateImageShape), so
     // at a device pixel ratio d other than 1 the filter would run on a different grid.
     // Its ratio is always 60/n for an integer n (app units per device pixel), so one rule
@@ -335,7 +353,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // WebKit rasterize the shape at CSS pixels and need nothing.
     `@supports (-moz-appearance:none){${firefoxZoomRules()}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
-    ...(debugPrefix ? debugCss(debugPrefix) : []),
+    ...(debugPrefix ? debugCss(p, debugPrefix) : []),
     ...(show ? [
       `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
       `body{max-width:none}`,
@@ -345,8 +363,8 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-p>i{background:#06c}`,
       `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;vertical-align:top;background:#000}`,
       `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
+      ...beaconCss(p, `r-x{background-color:#0a0}`),
       ...p.paragraphs.map((_, j) => `r-c.j${j}{left:${2 + 16 * j}px}`),
-      `@container style(--w: 0px) and style(--g: 1px){r-x{background-color:#0a0}}`,
     ] : []),
   ].join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +

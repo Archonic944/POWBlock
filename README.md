@@ -25,13 +25,15 @@ tall each of four short paragraphs becomes when its lines wrap around that float
    with different line widths give four heights.
 3. **The answer.** Each paragraph closes a `position: relative` wrapper that also
    holds the paragraphs before it. An absolutely positioned reader with `top: 0`
-   and `bottom: 0` takes the wrapper's height, a child reads it with `cqh`, CSS
-   adds a per-candidate offset and reduces mod 7, and a container style query
-   matches only on 0. The match sets `background-image` to
+   and `bottom: 0` takes the wrapper's height and is a size container. The
+   reader's container name picks the remainder mod 7 that the candidate needs,
+   and the rule for that name is a size query listing every height with that
+   remainder, each as a range of plus or minus half a pixel (2,048 ranges in 28
+   rules, the same on every page). A match sets `background-image` to
    `/pow/<nonce>/<n>-<j>.gif`. That request is the answer; the browser does not
    know it answered anything. A one-line probe above the paragraphs makes every
-   reading on a layout made before the shape image loads too large to pass a
-   gate in the same query, so a stale layout never fires a beacon.
+   reading on a layout made before the shape image loads larger than any height
+   in the lists, so a stale layout never fires a beacon.
 4. **The trapdoor.** K of the N candidates are planted: the server ran the chain
    itself with an exact model of the browsers' arithmetic and chose their offsets
    so all four beacons fire. The other candidates carry uniformly random offsets,
@@ -76,7 +78,8 @@ one Firefox rule:
   when its anchor moves. The readers use no anchors.
 - **Device pixel ratio.** Firefox rasterizes the shape at device pixels. Its ratio
   is always 60/n for an integer n, so a Firefox-only rule per n zooms the puzzle by
-  n/60, and the readout's mod tolerates the float error that zoom brings.
+  n/60, and the half-pixel ranges of the readout absorb the float error that
+  zoom brings.
 
 ## Running
 
@@ -152,12 +155,14 @@ challenges per client. More planted candidates make both much harder: with 4 of
   2; stock Firefox on all three at 1, 1.25, 1.5 and 2; real Safari on macOS;
   Playwright's WebKit at 1, 1.25, 1.5 and 2. Locally, Firefox 157 also passes at
   0.8, 1.1 and 1.75.
-- Needs container style queries on registered properties, `mod()` and
-  `round()`. Firefox has style queries from version 151 and fails before it
-  (148 and 150 tested; `experiments/feature-probe.mjs`). Chrome 125, Firefox 151
-  and 157, and Safari 26 pass; older Chrome and Safari are untested. Safari on
-  iOS is untested. Size container queries alone could do the readout in older
-  browsers too, but the page would grow by about 4 KB gzipped (7%).
+- Needs size container queries (Chrome 105, Firefox 110, Safari 16) and
+  `shape-outside` with SVG filters. Passes: Firefox 148, 151 and 157,
+  Chromium 141, Safari 26 (Playwright WebKit). Firefox ESR 140 passes at device
+  pixel ratios 1 and 2 but not 1.25, where its zoom does not line puzzle pixels
+  up with device pixels. Firefox ESR 128 computes different shapes and fails at
+  every ratio. Safari on iOS is untested. The height lists make each page about 4 KB larger gzipped
+  than an arithmetic readout with container style queries, which Firefox only
+  has from 151.
 - Firefox and WebKit cache rasterized SVG images, so reloading the same puzzle is
   nearly free. Puzzles never repeat, so this does not help a client.
 - Readout line boxes use `vertical-align: top` so their height never depends on
