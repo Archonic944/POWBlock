@@ -8,7 +8,7 @@ const [count, out] = process.argv.slice(2);
 const p = deriveParams('sample', 'base', { candidates: 1, plantedCount: 1 });
 const rows = [];
 let seed = 0;
-const next = m => crypto.createHash('sha256').update(`h${seed++}`).digest().readUInt32BE(0) % m;
+const next = m => crypto.createHash('sha256').update(`h${process.env.SEED ?? ""}${seed++}`).digest().readUInt32BE(0) % m;
 while (rows.length < Number(count)) {
   const cands = Array.from({ length: 50 }, () => candidateSpec(p, next));
   rows.push(...evaluateBatch(p, cands));

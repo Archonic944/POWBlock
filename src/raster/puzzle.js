@@ -28,7 +28,7 @@ export const DEFAULTS = {
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
   paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
   linesPerParagraph: 24,
-  period: 7,              // P: modulus per paragraph beacon (see plant)
+  period: 17,             // P: modulus per paragraph beacon (see plant)
 };
 
 function stream(secret, nonce, label) {
@@ -151,10 +151,11 @@ function plant(p, next) {
   const plantedSet = new Set(plantedOrder);
   const heights = evaluateBatch(p, plantedOrder.map(n => p.cands[n - 1]));
   // Decoy offsets are uniform and fresh for every candidate. Plant offsets follow the real
-  // readings, which are close to uniform mod the period: with period 7 a bot that learns
-  // their joint distribution and ranks candidates by likelihood needs 19.99 to 20.09 of
-  // 24 evaluations to find all 4 plants, against 20 in random order
-  // (experiments/readout-leak.py). Drawing decoys from a pool of real readings instead
+  // readings, which are close to uniform mod the period: with period 17 a bot that learns
+  // their joint distribution and ranks the 41 candidates by likelihood needs 20.86
+  // evaluations to find the plant, against 21 in random order and 20.85 with period 7.
+  // From period 23 up it gains measurably (experiments/readout-leak.py). A decoy matches
+  // all four by chance with probability 1/17^4, on 1 page in about 2,100 at 40 decoys. Drawing decoys from a pool of real readings instead
   // leaked far more: real vectors almost never repeat, pooled ones do. Beacons never
   // fire before the shape image loads (the probe line in renderPage), so every offset is
   // usable and planting cannot fail.

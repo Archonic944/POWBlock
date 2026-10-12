@@ -26,9 +26,9 @@ tall each of four short paragraphs becomes when its lines wrap around that float
 3. **The answer.** Each paragraph closes a `position: relative` wrapper that also
    holds the paragraphs before it. An absolutely positioned reader with `top: 0`
    and `bottom: 0` takes the wrapper's height and is a size container. The
-   reader's container name picks the remainder mod 7 that the candidate needs,
+   reader's container name picks the remainder mod 17 that the candidate needs,
    and the rule for that name is a size query listing every height with that
-   remainder, each as a range of plus or minus half a pixel (2,048 ranges in 28
+   remainder, each as a range of plus or minus half a pixel (2,048 ranges in 68
    rules, the same on every page). A match sets `background-image` to
    `/pow/<nonce>/<n>-<j>.gif`. That request is the answer; the browser does not
    know it answered anything. A one-line probe above the paragraphs makes every
@@ -37,11 +37,11 @@ tall each of four short paragraphs becomes when its lines wrap around that float
 4. **The trapdoor.** K of the N candidates are planted: the server ran the chain
    itself with an exact model of the browsers' arithmetic and chose their offsets
    so all four beacons fire. The other candidates carry uniformly random offsets,
-   and the real readings are close enough to uniform mod 7 that a bot ranking
-   candidates by offset likelihood saves no measurable work. The server never
-   evaluates decoys at all, so its cost depends only on the number of planted
-   candidates. A beacon from an unplanted candidate that the model says is wrong
-   locks the challenge.
+   and the real readings are close enough to uniform mod 17 that a bot ranking
+   candidates by offset likelihood saves no measurable work. The server
+   evaluates a decoy only if all four of its beacons arrive, which happens by
+   chance with probability 1/17^4, on about 1 page in 2,100. If the model then
+   says the browser could not have read those heights, the challenge is locked.
 5. **The pass.** A meta refresh fires after the load event, which waits for the
    beacon images, so the work is done before the browser moves on. `/continue`
    grants a signed pass cookie once all K planted candidates have been claimed.
@@ -125,7 +125,7 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 | size | 512 | float size in px; work is size squared times rounds |
 | rounds | 8 | filter rounds per candidate |
 | paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
-| period | 7 | modulus of the readout |
+| period | 17 | modulus of the readout |
 | selectPerBand | 1 | shape: per channel, values selected from each band of 16 in 128..255 |
 
 ## Measurements on the development container
@@ -170,6 +170,7 @@ challenges per client. More planted candidates make both much harder: with 4 of
 - A bot can stop at its last planted hit, saving on average 1/(K+1) of the work.
 - The server does not rate-limit challenges itself; put it behind a limiter.
 - Hidden background tabs may not run layout. That case is untested.
-- A bot that learns the distribution of real readings from 1,000 candidates and
-  ranks candidates by offset likelihood needs 19.99 to 20.09 of 24 evaluations,
-  the same as random order within measurement noise (`experiments/readout-leak.py`).
+- A bot that learns the distribution of real readings from 10,000 candidates and
+  ranks the 41 candidates by offset likelihood needs 20.86 evaluations, against 21
+  in random order and 20.85 with period 7. Larger periods leak more: 20.55 at 23,
+  19.51 at 31 (`experiments/readout-leak.py`).
