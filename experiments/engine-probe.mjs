@@ -36,7 +36,7 @@ for (const name of which) {
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
   const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
   let exact = 0, near = 0, nonzero = 0;
-  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; if (a) nonzero++; }
+  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k, p.frame), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; if (a) nonzero++; }
   console.log(`pixels exact ${exact}/${T * T}, within 2: ${near}, nonzero alpha ${nonzero}`);
   await browser.close();
 }

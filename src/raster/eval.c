@@ -43,7 +43,7 @@ int main(void) {
       if (sx >= 0 && sx < S && sy >= 0 && sy < S) { long j = ((long)sy * S + sx) * 4; mv[0] = a[j]; mv[1] = a[j + 1]; mv[2] = a[j + 2]; }
       int d0 = abs(mv[0] - src[i]), d1 = abs(mv[1] - src[i + 1]), d2 = abs(mv[2] - src[i + 2]);
       // T = 2 * (sum of entry * value) + 2 * n; the value is round-half-up(T / 2 + 1/4).
-      for (int c = 0; c < 3; c++) { int T = e[r][c * 3] * d0 + e[r][c * 3 + 1] * d1 + e[r][c * 3 + 2] * d2 + b[r][c]; o[i + c] = T < 0 ? 0 : T >= 510 ? 255 : (uint8_t)((2 * T + 3) / 4); }
+      for (int c = 0; c < 3; c++) { int T = e[r][c * 3] * d0 + e[r][c * 3 + 1] * d1 + e[r][c * 3 + 2] * d2 + b[r][c]; int w = T < 0 ? 0 : T >= 510 ? 255 : (2 * T + 3) / 4; o[i + c] = (uint8_t)(w < 128 ? 255 - w : w); }
       o[i + 3] = last ? (uint8_t)((2 * (d0 + d1) + 3) / 4) : 255;
     }
     uint8_t *t = a; a = o; o = t;
@@ -56,8 +56,9 @@ int main(void) {
   }
   int th = rd(), W = rd(), lines = rd(), J = rd();
   int *maxx = malloc(S * sizeof(int));
-  // Row 0 and the last column are clipped in the SVG; the probe line takes row 0.
-  for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0) continue; for (int x = 0; x < S - 1; x++) if (a[((long)y * S + x) * 4 + 3] > th) maxx[y] = x; }
+  // Only the interior is in the shape: the SVG clips row 0 (the probe line's row) and the
+  // right and bottom frame.
+  for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0 || y >= S - F) continue; for (int x = 0; x < S - F; x++) if (a[((long)y * S + x) * 4 + 3] > th) maxx[y] = x; }
   int y = 1;
   for (int j = 0; j < J; j++) {
     int k = rd(), ws[16]; for (int q = 0; q < k; q++) ws[q] = rd();

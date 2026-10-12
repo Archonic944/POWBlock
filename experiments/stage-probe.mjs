@@ -3,8 +3,8 @@
 // difference blend and color matrix, and finally the alpha of the full chain.
 // Usage: node experiments/stage-probe.mjs [chromium|firefox|webkit|ff:<firefox path> ...]
 import { launch, readSvg } from './engines.mjs';
-import { deriveParams, candidateSvg, floodMap } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, alphaOf, matrixValue, shapeAlpha } from '../src/raster/model.js';
+import { deriveParams, candidateSvg, floodMap, FOLD_TABLE } from '../src/raster/puzzle.js';
+import { sourcePixels, runChain, alphaOf, matrixValue, shapeAlpha, fold } from '../src/raster/model.js';
 
 const T = 128;
 const p = deriveParams('probe', 'x'), cand = p.cands[0];
@@ -28,7 +28,9 @@ function stages() {
     const c = new Uint8Array(T * T * 4);
     for (let i = 0; i < T * T * 4; i += 4) { for (let k = 0; k < 3; k++) c[i + k] = matrixValue(e[k * 5] * b[i] + e[k * 5 + 1] * b[i + 1] + e[k * 5 + 2] * b[i + 2] + bias[k]); c[i + 3] = 255; }
     out.push([`r${r} matrix`, c]);
-    cur = c;
+    const f = c.map((v, i) => i % 4 === 3 ? v : fold(v));
+    out.push([`r${r} fold`, f]);
+    cur = f;
   });
   return out;
 }
@@ -42,6 +44,7 @@ function svgUpTo(n) {
     prims.push(i => `<feDisplacementMap in="s${i}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${i + 1}"/>`);
     prims.push(i => `<feBlend in="s${i}" in2="SourceGraphic" mode="difference" result="s${i + 1}"/>`);
     prims.push(i => `<feColorMatrix in="s${i}" type="matrix" values="${m.map(x => +x.toFixed(9)).join(' ')}" result="s${i + 1}"/>`);
+    prims.push(i => `<feComponentTransfer in="s${i}" result="s${i + 1}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`);
   });
   for (let i = 0; i < n; i++) chain += prims[i](i - 1);
   if (n === 0) chain += `<feOffset in="map" dx="0" dy="0"/>`;
@@ -73,7 +76,7 @@ for (const name of which) {
   const got = await readSvg(page, candidateSvg({ ...p, size: T }, cand), T);
   const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
   let exact = 0, near = 0;
-  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; }
+  for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k, p.frame), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; }
   console.log(`full chain   alpha exact ${exact}/${T * T}, within 2: ${near}`);
   if (exact !== T * T) process.exitCode = 1;
   await page.close(); await browser.close();

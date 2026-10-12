@@ -13,7 +13,7 @@ for (const ci of [0, 1]) {
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg(p, cand)).toString('base64'), S });
   const out = runChain(sourcePixels(cand, S, p.frame), S, p.matrices);
   let bad = 0, maxd = 0, first = null;
-  for (let k = 0; k < S * S; k++) { const d = Math.abs(got[k] - shapeAlpha(out, S, k)); if (d) { bad++; maxd = Math.max(maxd, d); first ??= [k % S, (k / S) | 0, got[k], alphaOf(out, k * 4)]; } }
+  for (let k = 0; k < S * S; k++) { const d = Math.abs(got[k] - shapeAlpha(out, S, k, p.frame)); if (d) { bad++; maxd = Math.max(maxd, d); first ??= [k % S, (k / S) | 0, got[k], alphaOf(out, k * 4)]; } }
   // rows whose rightmost above-threshold pixel differs
   const mine = rightmost(out, S, cand.thresholdByte);
   const theirs = []; for (let y = 0; y < S; y++) { let m = -1; for (let x = 0; x < S; x++) if (got[y * S + x] > cand.thresholdByte) m = x; theirs.push(m); }

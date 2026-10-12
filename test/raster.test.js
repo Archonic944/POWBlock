@@ -36,7 +36,7 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
     const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
       { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
     const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
-    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(out, T, k), `pixel ${k} of nonce m${i}`);
+    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(out, T, k, p.frame), `pixel ${k} of nonce m${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);
     const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));

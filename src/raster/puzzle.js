@@ -1,9 +1,10 @@
-// Raster puzzle: each candidate is a shape-outside SVG image whose filter chain Skia
-// must rasterize once. Short paragraphs stacked beside the float turn the shape into
-// heights; each height is read back by a container sized with anchor-size() and fires
-// its own beacon. A candidate counts as claimed when all of its beacons arrive.
+// Raster puzzle: each candidate is a shape-outside SVG image whose filter chain the
+// browser must rasterize once. Short paragraphs stacked beside the float turn the shape
+// into heights; each running total of those heights is read back by a container sized
+// from its wrapper and fires its own beacon. A candidate counts as claimed when all of
+// its beacons arrive.
 import crypto from 'node:crypto';
-import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf } from './model.js';
+import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, readouts } from './model.js';
 import { nativeCalibrate, nativeHeights } from './native.js';
 
 // The native evaluator is about ten times faster than the JavaScript model and is
@@ -40,18 +41,31 @@ function stream(secret, nonce, label) {
   };
 }
 
-// Shared by every candidate: rows sum to 1 with entries in halves, so values stay
-// spread instead of saturating. Every engine must round the matrix output the same
-// way, so the exact result is kept a quarter away from any rounding boundary: a sum
-// of halves plus a bias of n + 1/4 (in 255ths) never ties, and the entries and the
-// bias are exact in Firefox's 1/128 fixed point as well as in Skia's floats.
+// Shared by every candidate. Every image a displacement reads holds values 128..255
+// only: WebKit (Safari 26) passes feDisplacementMap's input through 8-bit linearRGB
+// and back, which changes 73 values below 128 and none from 128 up. The source keeps
+// to that range (field 128..159, color 128..255), so a blend of a displaced image with
+// the source gives |d - s| in 0..127. Each matrix row has entries in halves that sum
+// to 1, so values stay spread, and the bias is 64 + 1/4 (in 255ths), so the output w
+// lies in 1..255 without clamping. A fold, w -> max(w, 255 - w), brings it back to
+// 128..255 for the next displacement; it keeps distances, so rounds do not contract.
+// Every engine must round the matrix output the same way, so the exact result is kept
+// a quarter away from any rounding boundary: a sum of halves plus a bias of n + 1/4
+// never ties, and the entries and the bias are exact in Firefox's 1/128 fixed point
+// as well as in Skia's floats.
 const ROWS = [[1, 1 / 2, -1 / 2], [1 / 2, 1, -1 / 2], [-1 / 2, 1 / 2, 1], [1, -1 / 2, 1 / 2], [1 / 2, -1 / 2, 1], [-1 / 2, 1, 1 / 2]];
 export const BIAS_FRACTION = 0.25;
+export const MATRIX_BIAS = 64;
+// The fold as a three-knot table: 1 - C below C = 1/2, C above it. Every knot is a
+// quarter of a step high, so engines that truncate the table value and engines that
+// round it land on the same byte.
+const q = BIAS_FRACTION / 255;
+export const FOLD_TABLE = [1 + q, 0.5 + q, 1 + q].map(x => +x.toFixed(9)).join(' ');
 export function sharedMatrices(secret, rounds) {
   const next = stream(secret, '', 'matrices');
   return Array.from({ length: rounds }, () => {
     const m = [];
-    for (let i = 0; i < 3; i++) m.push(...ROWS[next(ROWS.length)], 0, (next(61) - 30 + BIAS_FRACTION) / 255);
+    for (let i = 0; i < 3; i++) m.push(...ROWS[next(ROWS.length)], 0, (MATRIX_BIAS + BIAS_FRACTION) / 255);
     m.push(0, 0, 0, 0, 1);
     return m;
   });
@@ -59,7 +73,8 @@ export function sharedMatrices(secret, rounds) {
 
 export function candidateSpec(p, next) {
   const rect = (w, h, color) => ({ x: next(w), y: next(h), w: 2 + next(6), h: 2 + next(5), c: color() });
-  const colorPat = { w: 41, h: 29, dx: next(41), dy: next(29), bg: [0, 0, next(256)], rects: Array.from({ length: 14 }, () => rect(41, 29, () => [0, 0, next(256)])) };
+  const cv = () => 128 + next(128);
+  const colorPat = { w: 41, h: 29, dx: next(41), dy: next(29), bg: [0, 0, cv()], rects: Array.from({ length: 14 }, () => rect(41, 29, () => [0, 0, cv()])) };
   const fv = () => p.fieldLow + next(p.fieldSpan);
   const fieldPat = { w: 37, h: 31, dx: next(37), dy: next(31), bg: [fv(), fv(), 0], rects: Array.from({ length: 16 }, () => rect(37, 31, () => [fv(), fv(), 0])) };
   return { colorPat, fieldPat };
@@ -116,6 +131,8 @@ export function deriveParams(secret, nonce, overrides = {}) {
 
 const mod = (x, m) => ((x % m) + m) % m;
 const residue = (p, h) => mod(-h * p.expand, p.period);
+// What reader j reads on the layout made before the shape image loads (see renderPage).
+const unloadedReadout = (p, j) => p.size + 1 + p.linesPerParagraph * (j + 1);
 
 function plant(p, next) {
   const N = p.candidates, J = p.paragraphs.length;
@@ -124,14 +141,14 @@ function plant(p, next) {
   // Beacons never fire before the shape image loads (see the probe line in renderPage),
   // so every offset is usable and planting cannot fail.
   p.offsets = Array.from({ length: N + 1 }, () => []);
-  for (let n = 1; n <= N; n++) p.offsets[n] = p.heightPool[next(p.heightPool.length)].map(h => residue(p, h));
+  for (let n = 1; n <= N; n++) p.offsets[n] = readouts(p.heightPool[next(p.heightPool.length)]).map(h => residue(p, h));
   p.planted = [];
   p.plantEvaluations = 0;
   for (const n of order.slice(0, p.plantedCount)) {
     p.plantEvaluations++;
     const { heights } = evaluateCandidate(p, p.cands[n - 1]);
     rememberHeights(p.heightPool, heights);
-    p.offsets[n] = heights.map(h => residue(p, h));
+    p.offsets[n] = readouts(heights).map(h => residue(p, h));
     p.planted.push(n);
   }
   p.planted.sort((a, b) => a - b);
@@ -141,7 +158,7 @@ function plant(p, next) {
 export function beacons(p, n) {
   const { heights } = evaluateCandidate(p, p.cands[n - 1]);
   rememberHeights(p.heightPool, heights);
-  return heights.map((h, j) => mod(h * p.expand + p.offsets[n][j], p.period) === 0);
+  return readouts(heights).map((h, j) => mod(h * p.expand + p.offsets[n][j], p.period) === 0);
 }
 export const hits = (p, n) => beacons(p, n).every(Boolean);
 
@@ -185,36 +202,48 @@ export function candidateSvg(p, cand) {
     const last = r === p.matrices.length - 1;
     const v = last ? [...m.slice(0, 15), 1 / 2, 1 / 2, 0, 0, BIAS_FRACTION / 255] : m;
     chain += `<feColorMatrix in="s${n}" type="matrix" values="${v.map(x => +x.toFixed(9)).join(' ')}"${last ? '' : ` result="s${n + 1}"`}/>`; n++;
+    if (!last) { chain += `<feComponentTransfer in="s${n}" result="s${n + 1}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`; n++; }
   });
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;
   const frame = `<path fill="rgb(128,128,0)" d="M${S - F} 0h${F}v${S}H0v${-F}h${S - F}z"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
     pat('c', cand.colorPat) + pat('f', cand.fieldPat) +
     `<filter id="x" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chain}</filter>` +
-    // The clip, applied after the filter so it does not change the filter's input, makes
-    // two parts of the image transparent in every engine. The last column: Blink up to
-    // at least 141 ignores it when it builds the shape, later versions do not. Row 0:
-    // the probe line (renderPage) needs a row that is free once the shape has loaded.
-    `<clipPath id="k"><rect y="1" width="${S - 1}" height="${S - 1}"/></clipPath></defs>` +
+    // The clip, applied after the filter so it does not change the filter's input, keeps
+    // only the interior, columns 0..S-F-1 and rows 1..S-F-1, in every engine. The frame
+    // feeds the filter but is not part of the shape, so the shape holds exactly the
+    // pixels the threshold was calibrated on. Row 0 stays free for the probe line
+    // (renderPage). The frame also covers the last column, which Blink up to at least
+    // 141 ignores when it builds the shape and later versions do not.
+    `<clipPath id="k"><rect y="1" width="${S - F}" height="${S - F - 1}"/></clipPath></defs>` +
     `<g clip-path="url(#k)"><g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${frame}<rect width="${S}" height="${S}" fill="url(#c)" style="mix-blend-mode:plus-lighter"/></g></g></svg>`;
 }
 
-// One candidate: a flow-root block holds the float and the stacked paragraphs. Each
-// paragraph is an anchor; a sibling absolutely positioned container takes its height
-// from anchor-size(), a child reads that with cqh, and a style query fires the beacon.
+// One candidate: a flow-root block holds the float, the probe line and the readout
+// paragraphs. Paragraph j closes a position:relative wrapper that also holds the probe
+// and paragraphs 0..j-1 (wrappers nest), so wrapper j is as tall as the probe and
+// paragraphs 0..j together. An absolutely positioned reader with top:0 and bottom:0
+// takes that height, a child reads it with cqh, and a style query fires the beacon.
+// No anchor positioning: WebKit (Safari 26) does not evaluate container queries
+// against the laid-out size of an anchor-positioned container.
 export function renderCandidate(p, n, beaconPrefix, show = false) {
   const svg = 'data:image/svg+xml;base64,' + b64(candidateSvg(p, p.cands[n - 1]));
-  const th = ((p.cands[n - 1].thresholdByte + 0.5) / 255).toFixed(6);
-  const paragraphs = p.paragraphs.map((ws, j) => { let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`; return `<r-p style="anchor-name:--a${n}-${j}">${lines}</r-p>`; }).join('');
-  // Anchor names are unique per candidate, so which paragraph a reader measures never
-  // depends on how an engine scopes a reused name to the containing block.
-  const readers = p.paragraphs.map((_, j) => `<r-c style="height:anchor-size(--a${n}-${j} height);width:anchor-size(--g${n} height)"><r-t style="--o:${p.offsets[n][j]}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`).join('');
-  // In show mode a fifth paragraph of dots traces the shape's right edge below the
+  // A pixel is in the shape when its alpha exceeds the threshold byte t. Engines turn
+  // shape-image-threshold into a byte differently: Blink truncates, Firefox floors and
+  // WebKit rounds (LayoutShape::createRasterShapeImpl). (t + 1/4) / 255 gives t in all three.
+  const th = ((p.cands[n - 1].thresholdByte + 0.25) / 255).toFixed(6);
+  const reader = j => `<r-c class="j${j}"><r-t style="--o:${p.offsets[n][j]}px;--u:${unloadedReadout(p, j)}px;--b:url(${beaconPrefix}${n}-${j}.gif)"><r-x></r-x></r-t></r-c>`;
+  let body = '<r-g><i></i><br></r-g>';
+  p.paragraphs.forEach((ws, j) => {
+    let lines = ''; for (let k = 0; k < p.linesPerParagraph; k++) lines += `<i class="w${ws[k % ws.length]}"></i><br>`;
+    body = `<r-w>${body}<r-p>${lines}</r-p>${reader(j)}</r-w>`;
+  });
+  // In show mode a further paragraph of dots traces the shape's right edge below the
   // readout paragraphs. It is laid out against the same float, so it costs no raster,
   // and it comes after the readout paragraphs so it cannot move them.
   const trace = show ? `<r-v>${'<i></i><br>'.repeat(p.size)}</r-v>` : '';
   const label = show ? `<r-l>${n}</r-l>` : '';
-  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f><r-g style="anchor-name:--g${n}"><i></i><br></r-g>${paragraphs}${trace}</r-q>${readers}</r-k>`;
+  return `<r-k style="--s:url('${svg}');--th:${th}">${label}<r-q><r-f></r-f>${body}${trace}</r-q></r-k>`;
 }
 
 export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, title = 'Checking your browser', show = false } = {}) {
@@ -225,7 +254,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `@property --w{syntax:"<length>";inherits:false;initial-value:-1px}`,
     `@property --g{syntax:"<length>";inherits:false;initial-value:-1px}`,
     `.pow{position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden}`,
-    `r-k,r-q,r-g,r-p,r-f,r-c,r-t,r-x{display:block}`,
+    `r-k,r-q,r-w,r-g,r-p,r-f,r-c,r-t,r-x{display:block}`,
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
     `r-f{float:left;width:${S}px;height:${S}px;shape-outside:var(--s);shape-image-threshold:var(--th)}`,
@@ -233,20 +262,20 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // font metrics, which Blink rounds differently per device scale factor, grow the line.
     `r-p>i{display:inline-block;height:1px;vertical-align:top}`,
     ...[...new Set(p.paragraphs.flat())].map(L => `r-p>i.w${L}{width:${L}px}`),
-    // left and right stay auto: Firefox lays out an abspos box again on every reflow of
-    // its containing block only when it needs a hypothetical (static) position
-    // (AbsoluteContainingBlock::FrameDependsOnContainer). Otherwise it keeps the
-    // anchor-size() it resolved before the float's shape image loaded. Only the
-    // reader's height is used, so its horizontal position does not matter.
-    `r-c{position:absolute;top:0;container-type:size}`,
-    // The probe: one line of width S above the readout paragraphs. Row 0 of the shape is
-    // always transparent, so once the shape has loaded the line fits at row 0 and the
-    // probe is 1px tall. Before it loads the float is a plain S x S box that leaves only
-    // W - S beside it, the line goes below the float, and the probe is S + 1 tall. Each
-    // reader is as wide as the probe is tall, and a beacon needs that width to be 1px,
-    // so no beacon fires on a layout made before the shape loaded.
+    `r-w{position:relative}`,
+    // top:0 and bottom:0 size the reader from its wrapper, so every engine lays it out
+    // again whenever the wrapper's height changes (Firefox: AbsoluteContainingBlock::
+    // FrameDependsOnContainer).
+    `r-c{position:absolute;top:0;bottom:0;left:0;width:1px;container-type:size}`,
+    // The probe: one line of width S first. Row 0 of the shape is always transparent, so
+    // once the shape has loaded the line fits at row 0. Before it loads the float is a
+    // plain S x S box that leaves only W - S beside it, so the probe goes to row S and
+    // every later line fits on the next row: reader j reads exactly U_j = S + 1 + 24(j+1).
+    // Once loaded, every line sits at least one row higher than that, so reader j reads
+    // at most U_j - 1. --g is 1px exactly when the reading is below U_j, and a beacon
+    // needs it, so no beacon fires on a layout made before the shape loaded.
     `r-g>i{display:inline-block;width:${S}px;height:1px;vertical-align:top}`,
-    `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px);--g:round(100cqw, 1px)}`,
+    `r-t{--w:mod(round(100cqh, 1px) * ${p.expand} + var(--o), ${p.period}px);--g:clamp(0px, var(--u) - round(100cqh, 1px), 1px)}`,
     `r-x{width:1px;height:1px}`,
     `@container style(--w: 0px) and style(--g: 1px){r-x{background-image:var(--b)}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
@@ -259,7 +288,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-p>i{background:#06c}`,
       `r-v{display:block}r-v>i{display:inline-block;width:3px;height:1px;vertical-align:top;background:#000}`,
       `r-x{width:12px;height:12px;border:1px solid #c00;background-color:#fff}`,
-      ...p.paragraphs.map((_, j) => `r-c:nth-of-type(${j + 1}){margin-left:${2 + 16 * j}px}`),
+      ...p.paragraphs.map((_, j) => `r-c.j${j}{left:${2 + 16 * j}px}`),
       `@container style(--w: 0px) and style(--g: 1px){r-x{background-color:#0a0}}`,
     ] : []),
   ].join('\n');

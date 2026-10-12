@@ -49,6 +49,10 @@ export function sourcePixels(cand, size, frame) {
   return a;
 }
 
+// The fold after each matrix: values below 128 are reflected to 255 - w. (Only the
+// last round's alpha is read, so folding its RGB as well changes nothing.)
+export const fold = w => w < 128 ? 255 - w : w;
+
 // round-half-up(T / 2 + 1/4) clamped to 0..255, for an integer T.
 export const matrixValue = T => T < 0 ? 0 : T >= 510 ? 255 : Math.floor((2 * T + 3) / 4);
 
@@ -72,9 +76,9 @@ export function runChain(src, S, matrices) {
     const b0 = bias(4), b1 = bias(9), b2 = bias(14);
     for (let i = 0; i < S * S * 4; i += 4) {
       const r0 = Math.abs(out[i] - src[i]), g0 = Math.abs(out[i + 1] - src[i + 1]), bb = Math.abs(out[i + 2] - src[i + 2]);
-      out[i] = matrixValue(e[0] * r0 + e[1] * g0 + e[2] * bb + b0);
-      out[i + 1] = matrixValue(e[5] * r0 + e[6] * g0 + e[7] * bb + b1);
-      out[i + 2] = matrixValue(e[10] * r0 + e[11] * g0 + e[12] * bb + b2);
+      out[i] = fold(matrixValue(e[0] * r0 + e[1] * g0 + e[2] * bb + b0));
+      out[i + 1] = fold(matrixValue(e[5] * r0 + e[6] * g0 + e[7] * bb + b1));
+      out[i + 2] = fold(matrixValue(e[10] * r0 + e[11] * g0 + e[12] * bb + b2));
       out[i + 3] = last ? matrixValue(r0 + g0) : 255;
     }
     cur = out;
@@ -84,15 +88,15 @@ export function runChain(src, S, matrices) {
 
 export const alphaOf = (out, i) => out[i + 3];
 
-// Alpha of pixel k of the image the SVG draws: the chain's alpha, except row 0 and the
-// last column, which the SVG clips to transparent.
-export const shapeAlpha = (out, S, k) => k < S || k % S === S - 1 ? 0 : alphaOf(out, k * 4);
+// Alpha of pixel k of the image the SVG draws: the chain's alpha inside the interior,
+// columns 0..S-F-1 and rows 1..S-F-1; the SVG clips everything else to transparent.
+export const shapeAlpha = (out, S, k, F) => k < S || k % S >= S - F || k >= (S - F) * S ? 0 : alphaOf(out, k * 4);
 
-// Rightmost included pixel per row, or -1. The SVG clips the last column and row 0, so
-// neither ever holds an included pixel.
-export function rightmost(out, S, thresholdByte) {
+// Rightmost included pixel per row, or -1. The SVG clips row 0 and the right and bottom
+// frame of width F, so only the interior can hold included pixels.
+export function rightmost(out, S, thresholdByte, F) {
   const maxx = new Int32Array(S).fill(-1);
-  for (let y = 1; y < S; y++) for (let x = 0; x < S - 1; x++) if (out[(y * S + x) * 4 + 3] > thresholdByte) maxx[y] = x;
+  for (let y = 1; y < S - F; y++) for (let x = 0; x < S - F; x++) if (out[(y * S + x) * 4 + 3] > thresholdByte) maxx[y] = x;
   return maxx;
 }
 
@@ -114,7 +118,10 @@ export function paragraphHeights(maxx, S, W, paragraphs, lines) {
   });
 }
 
+// What the readers measure: reader j reads the probe line plus paragraphs 0..j.
+export const readouts = heights => { let y = 1; return heights.map(h => (y += h)); };
+
 export function evaluateCandidate(p, cand) {
   const out = runChain(sourcePixels(cand, p.size, p.frame), p.size, p.matrices);
-  return { heights: paragraphHeights(rightmost(out, p.size, cand.thresholdByte), p.size, p.paragraphWidth, p.paragraphs, p.linesPerParagraph) };
+  return { heights: paragraphHeights(rightmost(out, p.size, cand.thresholdByte, p.frame), p.size, p.paragraphWidth, p.paragraphs, p.linesPerParagraph) };
 }

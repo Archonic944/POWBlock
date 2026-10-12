@@ -20,7 +20,7 @@ for (let i = 0; i < count; i++) {
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg(small, cand)).toString('base64'), T });
   const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices);
-  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === shapeAlpha(out, T, k)) exact++;
+  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === shapeAlpha(out, T, k, p.frame)) exact++;
   // 2. Paragraph heights for every candidate on the real page, versus the model.
   await page.setContent(renderPage(p));
   await page.waitForTimeout(1500);
