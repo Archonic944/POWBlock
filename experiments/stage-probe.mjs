@@ -2,7 +2,9 @@
 // SVG as puzzle.js builds it, at 128 px (a 64 px interior torus and a 64 px frame): the
 // flood-built map, the source, every primitive of the first two rounds, the chain's
 // result V, the image after each digest level but the last, and the final shape's alpha.
-// RGB is compared where the model's alpha is 255, alpha everywhere.
+// Values are compared where the model's alpha is 255: elsewhere engines may leave
+// anything (the displacement covers the frame, and WebKit does not clear a cropped
+// primitive's surroundings in the final image), and no later stage reads it.
 // Usage: node experiments/stage-probe.mjs [chromium|firefox|webkit|ff:<firefox path> ...]
 import { launch, readSvg } from './engines.mjs';
 import { deriveParams, candidateSvg, chainFilter, digestFilters } from '../src/raster/puzzle.js';
@@ -51,7 +53,7 @@ function chainUpTo(n) {
 function compare(name, got, want) {
   let bad = 0, maxd = 0; const ex = [];
   for (let i = 0; i < T * T * 4; i++) {
-    const c = i % 4; if (c !== 3 && want[i - c + 3] !== 255) continue;
+    const c = i % 4; if (want[i - c + 3] !== 255) continue;
     const d = got[i] - want[i]; if (!d) continue;
     bad++; maxd = Math.max(maxd, Math.abs(d)); if (ex.length < 3) ex.push(`(${(i >> 2) % T},${(i >> 2) / T | 0},c${c}: got ${got[i]} want ${want[i]})`);
   }

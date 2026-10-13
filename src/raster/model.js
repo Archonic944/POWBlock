@@ -19,8 +19,9 @@
 //                      (0 0 0 0 1): v = clamp(round-half-up(sum e_ij k_j + n + 1/4));
 //                      a sum of halves plus a quarter is never within 1/4 of a tie
 //   feComponentTransfer (table) folds each value w to max(w, 255 - w)
-// with every primitive but the tile restricted to the interior, so the browser computes
-// only the torus; V holds 128..255 in every channel of every interior pixel.
+// with the blend, matrix and fold restricted to the interior; the displacement covers
+// the whole image because WebKit reads its input only inside its own region. V holds
+// 128..255 in every channel of every interior pixel.
 //
 // The digest. Each final pixel depends on V at one pixel only, and V at a pixel depends
 // on one pixel per round along its displacement path, so without more a bot can compute

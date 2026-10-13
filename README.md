@@ -83,7 +83,9 @@ The digest makes P the whole interior, but positive offsets push every path righ
 and down, so the top left of the early rounds lies on no path, and independent
 random rectangles let two pixels read the same pixel, so some pixels are read by
 none. The torus removes the edges and the permutation removes the collisions, so
-|D^r(P)| = |P| in every round and the least work is exactly what the browser does.
+|D^r(P)| = |P| in every round and the least work is every blend, matrix and fold the
+browser computes. Only the displacement covers more: the frame too, as WebKit
+requires (below), which the next primitive discards.
 
 The pieces, each needed for the bound:
 
@@ -103,8 +105,11 @@ The pieces, each needed for the bound:
   (`FilterNodeTileSoftware::Render`), so tiling a 1 by 1 source over 512 by 512
   pixels cost it 20 ms per candidate.
 - **Torus.** Before each round an `feTile` copies the interior over the frame, so a
-  read at p + o lands on (p + o) mod 448, and every other primitive of the round is
-  cropped to the interior, so the browser computes nothing outside the torus.
+  read at p + o lands on (p + o) mod 448. The blend, matrix and fold are cropped to
+  the interior. The displacement is not: WebKit fetches a displacement's input only
+  inside the displacement's own region and reads anything outside it as transparent
+  (`FEDisplacementMapSoftwareApplier::apply`), and the reads reach into the frame's
+  wrapped copies. Cropping it broke every candidate in WebKit and Safari.
 - **Permutation field.** The 32 by 32 field cell, which divides 448, cuts its rows
   into bands of even heights, rearranges them and rotates them by an odd amount,
   and does the same to each band's columns. Every shift is then odd, as the

@@ -254,14 +254,18 @@ const foldTransfer = (input, result, crop = '') => `<feComponentTransfer in="${i
 const filterElement = (id, body) => `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter>`;
 
 // The chain filter: the flood-built map, then rounds of wrap (the interior tiled over the
-// image), displacement, difference blend with the source, matrix and fold, all but the
-// wrap cropped to the interior. Its result is V (model.js, runChain).
+// image), displacement, difference blend with the source, matrix and fold, the blend,
+// matrix and fold cropped to the interior. Its result is V (model.js, runChain).
 export function chainFilter(p, cand) {
   const S = p.size, I = S - p.frame, crop = `x="0" y="0" width="${I}" height="${I}"`;
   let chain = floodMap(p, cand) + `<feOffset in="SourceGraphic" dx="0" dy="0" ${crop} result="s0"/>`, n = 0;
   for (const m of p.matrices) {
     chain += `<feTile in="s${n}" x="0" y="0" width="${S}" height="${S}" result="s${n + 1}"/>`; n++;
-    chain += `<feDisplacementMap in="s${n}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" ${crop} result="s${n + 1}"/>`; n++;
+    // Not cropped: WebKit fetches a displacement's input only inside the displacement's
+    // own region and reads anything outside it as transparent
+    // (FEDisplacementMapSoftwareApplier::apply), and reads reach up to I + 62, into the
+    // wrapped copies in the frame. The blend after it crops to the interior again.
+    chain += `<feDisplacementMap in="s${n}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${n + 1}"/>`; n++;
     chain += `<feBlend in="s${n}" in2="SourceGraphic" mode="difference" ${crop} result="s${n + 1}"/>`; n++;
     chain += `<feColorMatrix in="s${n}" type="matrix" values="${matrixValues(m)}" ${crop} result="s${n + 1}"/>`; n++;
     chain += foldTransfer(`s${n}`, `s${n + 1}`, crop); n++;
