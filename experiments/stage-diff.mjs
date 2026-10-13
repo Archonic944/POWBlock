@@ -1,3 +1,5 @@
+// Probes the chain as it was before the torus and the digest (commit 9560cfd), whose
+// structure it rebuilds; experiments/stage-probe.mjs covers the current chain.
 // Per-stage comparison of each engine's SVG filter raster with the integer model.
 // Builds partial chains (source, +displacement, +blend, +matrix, second round...) and
 // reads back RGB through a canvas. All stages are opaque, so readback is exact.

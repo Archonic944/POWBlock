@@ -1,3 +1,5 @@
+// Probes the chain as it was before the torus and the digest (commit 9560cfd), whose
+// structure it rebuilds; experiments/stage-probe.mjs covers the current chain.
 // Engine-agnostic probe: writes a page whose features paint colored boxes and whose
 // filter stages render as 128 px images, plus the model's expected stage pixels.
 // Any browser can screenshot it; screenshot-check.py compares. No script in the page.

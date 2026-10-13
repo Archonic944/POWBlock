@@ -2,7 +2,7 @@
 // raster match the model? Usage: node experiments/engine-probe.mjs [chromium|firefox|webkit ...]
 import * as pw from 'playwright';
 import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, alphaOf, shapeAlpha } from '../src/raster/model.js';
+import { finalImage, shapeAlpha } from '../src/raster/model.js';
 
 const probes = {
   'style query on registered length': `<style>@property --w{syntax:"<length>";inherits:false;initial-value:-1px}
@@ -34,7 +34,7 @@ for (const name of which) {
   const p = deriveParams('probe', 'x'), T = 128, cand = p.cands[0];
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 300)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
-  const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices, p.select);
+  const { alpha: out } = finalImage(p, cand, T);
   let exact = 0, near = 0, nonzero = 0;
   for (let k = 0; k < T * T; k++) { const want = shapeAlpha(out, T, k, p.frame), a = got[k * 4 + 3]; if (a === want) exact++; if (Math.abs(a - want) <= 2) near++; if (a) nonzero++; }
   console.log(`pixels exact ${exact}/${T * T}, within 2: ${near}, nonzero alpha ${nonzero}`);

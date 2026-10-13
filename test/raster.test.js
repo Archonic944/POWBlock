@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
 import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
-import { evaluateCandidate as evaluateJs, runChain, sourcePixels, alphaOf, shapeAlpha } from '../src/raster/model.js';
+import { evaluateCandidate as evaluateJs, finalImage, shapeAlpha, reductionLevels, reduce, mixAlpha, rightmost } from '../src/raster/model.js';
 import { nativeBinary } from '../src/raster/native.js';
 import { createPowServer, puzzles } from '../src/server.js';
 
@@ -27,6 +27,27 @@ test('native evaluator agrees with the JavaScript model', () => {
   }
 });
 
+test('the digest makes every interior pixel count', () => {
+  // A bot that skips a pixel's chain must guess its value. Change one value of V at a
+  // pixel far from where the readout looks (bottom left, under every paragraph) and the
+  // digest, hence the whole shape, changes for nearly every candidate.
+  const p = deriveParams(SECRET, 'd0', { useJs: true }), S = p.size, I = S - p.frame, levels = reductionLevels(S, p.frame);
+  let changed = 0, rowsChanged = 0;
+  for (const cand of p.cands.slice(0, 8)) {
+    const { V, digest, alpha } = finalImage(p, cand);
+    const W = new Uint8Array(V), i = ((I - 1) * S) * 4;
+    W[i] = W[i] < 255 ? W[i] + 1 : W[i] - 1;
+    const d2 = reduce(W, S, levels).digest;
+    if (d2.join() !== digest.join()) {
+      changed++;
+      const a = rightmost(alpha, S, p.frame), b = rightmost(mixAlpha(W, S, d2, p.mixMatrix, p.select), S, p.frame);
+      for (let y = 1; y < 20; y++) if (a[y] !== b[y]) rowsChanged++;
+    }
+  }
+  assert.ok(changed >= 7, `digest changed for ${changed} of 8 candidates`);
+  assert.ok(rowsChanged >= changed * 10, `the top rows' shape changed in ${rowsChanged} rows`);
+});
+
 test('model matches Chromium: every pixel at 128 px and every paragraph height at full size', async () => {
   const page = await browser.newPage();
   for (let i = 0; i < 2; i++) {
@@ -34,8 +55,8 @@ test('model matches Chromium: every pixel at 128 px and every paragraph height a
     const T = 128, cand = p.cands[0];
     const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
       { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });
-    const out = runChain(sourcePixels(cand, T, p.frame), T, p.matrices, p.select);
-    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(out, T, k, p.frame), `pixel ${k} of nonce m${i}`);
+    const { alpha } = finalImage(p, cand, T);
+    for (let k = 0; k < T * T; k++) assert.equal(got[k * 4 + 3], shapeAlpha(alpha, T, k, p.frame), `pixel ${k} of nonce m${i}`);
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);
     const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
