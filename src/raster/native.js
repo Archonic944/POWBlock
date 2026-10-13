@@ -34,11 +34,8 @@ export function nativeInput(p, cands) {
   const levels = reductionLevels(p.size, p.frame);
   ints.push(levels.length);
   for (const { region, shifts } of levels) ints.push(...region, shifts.length, ...shifts.flat());
-  for (const cand of cands) {
-    const cp = cand.colorPat, fp = cand.fieldPat;
-    ints.push(cp.w, cp.h, cp.dx, cp.dy, cp.bg[2], cp.rects.length); for (const q of cp.rects) ints.push(q.x, q.y, q.w, q.h, q.c[2]);
-    ints.push(fp.w, fp.h, fp.dx, fp.dy, fp.bg[0], fp.bg[1], fp.rects.length); for (const q of fp.rects) ints.push(q.x, q.y, q.w, q.h, q.c[0], q.c[1]);
-  }
+  const pattern = q => { ints.push(q.w, q.h, q.dx, q.dy, ...q.bg, q.rects.length); for (const r of q.rects) ints.push(r.x, r.y, r.w, r.h, ...r.c); };
+  for (const cand of cands) { pattern(cand.fieldPat); ints.push(cand.stripes.length); cand.stripes.forEach(pattern); }
   return ints.join(' ') + '\n';
 }
 

@@ -28,7 +28,11 @@ export const DEFAULTS = {
   selectPerBand: 1,       // shape: per channel, values selected from each band of 16 (see sharedSelection)
   // Paragraphs stacked beside the float, one width cycle each. W = S + 100, so a line of
   // width L fits on a row whose rightmost pixel is at x <= W - L - 1.
-  paragraphs: [[600, 450], [590, 500, 350], [605, 400], [560, 610, 300, 520]],
+  // Every width exceeds W - S = 100, so before the shape loads no line fits beside the
+  // float (renderPage). The widths set how often a line fits: the readings must spread
+  // widely mod the period and the last one should end above the float's bottom, where
+  // every line fits and the spread shrinks (experiments/readout-leak.py).
+  paragraphs: [[540, 420], [530, 450, 320], [545, 380], [500, 550, 280, 470]],
   linesPerParagraph: 24,
   period: 17,             // P: modulus per paragraph beacon (see plant)
 };
@@ -103,10 +107,22 @@ function rearrangement(next, n) {
   for (const i of order) { out.push([start[i], pieces[i], ((at - start[i] + rot) % n + n) % n]); at += pieces[i]; }
   return out;
 }
+// The stripes: a pattern of one-pixel columns (or rows) with a random color each. Two
+// column patterns with coprime periods repeat only after 23 * 21 = 483 > 448 pixels, two
+// row patterns after 25 * 19 = 475, so on the torus no two columns, and no two rows,
+// carry the same stripe values. Red takes the field plus the column stripes, green the
+// field plus the row stripes, blue all four, with ranges that keep every channel in
+// 128..253: values must stay at 128 or more, where WebKit's displacement does not alter
+// them, and the plus-lighter sums never clamp.
+export const STRIPES = [['col', 23, [0, 48], [128, 32]], ['col', 21, [0, 48], [0, 32]], ['row', 25, [0, 48], [0, 32]], ['row', 19, [0, 48], [0, 32]]];
+function stripePattern(next, [dir, n, [lo, span], [blo, bspan]]) {
+  const rects = Array.from({ length: n }, (_, k) => {
+    const v = lo + next(span), b = blo + next(bspan);
+    return dir === 'col' ? { x: k, y: 0, w: 1, h: 1, c: [v, 0, b] } : { x: 0, y: k, w: 1, h: 1, c: [0, v, b] };
+  });
+  return dir === 'col' ? { w: n, h: 1, dx: next(n), dy: 0, bg: rects[0].c, rects } : { w: 1, h: n, dx: 0, dy: next(n), bg: rects[0].c, rects };
+}
 export function candidateSpec(p, next) {
-  const rect = (w, h, color) => ({ x: next(w), y: next(h), w: 2 + next(6), h: 2 + next(5), c: color() });
-  const cv = () => 128 + next(128);
-  const colorPat = { w: 41, h: 29, dx: next(41), dy: next(29), bg: [0, 0, cv()], rects: Array.from({ length: 14 }, () => rect(41, 29, () => [0, 0, cv()])) };
   const n = FIELD_CELL, value = d => (d + (next(2) ? n : 0) + 255) / 2;  // offset d or d + n, as 2v - 255
   const rects = [];
   for (const [y, h, dy] of rearrangement(next, n)) {
@@ -114,7 +130,7 @@ export function candidateSpec(p, next) {
     for (const [x, w, dx] of rearrangement(next, n)) rects.push({ x, y, w, h, c: [value(dx), gy, 0] });
   }
   const fieldPat = { w: n, h: n, dx: next(n), dy: next(n), bg: rects[0].c, rects };
-  return { colorPat, fieldPat };
+  return { fieldPat, stripes: STRIPES.map(s => stripePattern(next, s)) };
 }
 
 // Which pixels form the shape. After the last matrix a pixel is in the shape when its
@@ -317,7 +333,8 @@ export function candidateSvg(p, cand, { levels = Infinity, clip = true } = {}) {
   const S = p.size, F = p.frame;
   const digest = digestFilters(p).slice(0, levels);
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;
-  let body = `<g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/><rect width="${S}" height="${S}" fill="url(#c)" style="mix-blend-mode:plus-lighter"/></g>`;
+  const layers = cand.stripes.map((_, k) => `<rect width="${S}" height="${S}" fill="url(#s${k})" style="mix-blend-mode:plus-lighter"/>`).join('');
+  let body = `<g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${layers}</g>`;
   digest.forEach((_, l) => { body = `<g filter="url(#l${l})">${body}</g>`; });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
     // The clip, applied after the filters so it does not change their input, keeps only
@@ -328,7 +345,7 @@ export function candidateSvg(p, cand, { levels = Infinity, clip = true } = {}) {
     // which Blink up to at least 141 ignores when it builds the shape and later versions
     // do not.
     `<clipPath id="k"><rect y="1" width="${S - F}" height="${S - F - 1}"/></clipPath>` + digest.join('') +
-    pat('c', cand.colorPat) + pat('f', cand.fieldPat) + chainFilter(p, cand) + `</defs>` +
+    cand.stripes.map((q, k) => pat('s' + k, q)).join('') + pat('f', cand.fieldPat) + chainFilter(p, cand) + `</defs>` +
     (clip ? `<g clip-path="url(#k)">${body}</g>` : body) + `</svg>`;
 }
 

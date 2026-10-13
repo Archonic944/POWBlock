@@ -1,9 +1,15 @@
 // Exact model of the raster chain browsers evaluate for a shape-outside SVG image.
 //
-// The SVG draws two periodic rect patterns composited with plus-lighter: red and
-// green come from the field pattern, blue from the color pattern. Field values are
-// 128..159, so every displacement offset is 1..63 and never negative: engines round a
+// The SVG draws the field pattern and four stripe patterns composited with
+// plus-lighter (puzzle.js, candidateSpec). The field gives the displacement: its red and
+// green are 128..159, so every offset is 1..63 and never negative, as engines round a
 // negative offset differently (WebKit computes int(k + 0.5), truncating toward zero).
+// The stripes, one pixel wide, give every pixel of the source its own value: two column
+// patterns with coprime periods add to red and blue, two row patterns to green and blue,
+// so no row or column of the torus repeats. Without them the source was flat rectangles,
+// many paths saw the same source values, and since a pixel's value is a function of the
+// source values along its path, a bot that deduplicated paths evaluated only about a
+// quarter of the nodes. The map is built from the field alone.
 // The chain runs on the interior, I x I pixels with I = S - F, as a torus: before each
 // round the previous result's interior is tiled over the image, so the frame of width F
 // along the right and bottom edges holds wrapped copies and a read at p + o lands on
@@ -46,7 +52,7 @@
 // arithmetic and Firefox's 1/128 fixed point land on the same integer because no result
 // is near a rounding boundary, so this integer model is exact for every engine. The
 // displacement map is rebuilt from feFlood primitives in the SVG (see puzzle.js); it
-// equals the source's red and green channels, so the model reads them from the source.
+// equals the field pattern, so the model reads the offsets from the field.
 //
 // Readout: a one pixel tall line of width L beside a left float of size S in a
 // paragraph of width W lands on the first row y whose free width W - (rightmost
@@ -69,10 +75,13 @@ export function patternPixels(pat, size) {
 // number of cells for the field to wrap on the torus.
 export const FIELD_CELL = 32;
 
-// The source: field red and green, color blue. Only the interior is used.
+// The displacement field: red and green give the offsets 2v - 255.
+export const fieldPixels = (cand, size) => patternPixels(cand.fieldPat, size);
+
+// The source the filters read: the field plus every stripe pattern, per channel.
 export function sourcePixels(cand, size) {
-  const a = patternPixels(cand.fieldPat, size), b = patternPixels(cand.colorPat, size);
-  for (let i = 0; i < size * size * 4; i += 4) a[i + 2] = b[i + 2];
+  const a = fieldPixels(cand, size);
+  for (const pat of cand.stripes) { const b = patternPixels(pat, size); for (let i = 0; i < a.length; i++) if (i % 4 !== 3) a[i] += b[i]; }
   return a;
 }
 
@@ -103,9 +112,9 @@ export function selectionTables(select) {
 }
 
 // The chain filter's result V on the interior torus of side I = S - F: every round reads
-// the previous result at (p + o) mod I, blends with the source, applies its matrix and
-// folds. RGBA; the frame is transparent (0, 0, 0, 0), as the filter leaves it.
-export function runChain(src, S, F, matrices) {
+// the previous result at (p + o) mod I, with o from the field, blends with the source,
+// applies its matrix and folds. RGBA; the frame is transparent (0, 0, 0, 0).
+export function runChain(src, field, S, F, matrices) {
   const I = S - F;
   let cur = new Uint8Array(S * S * 4);
   for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * S + x) * 4; cur.set(src.subarray(i, i + 3), i); cur[i + 3] = 255; }
@@ -113,7 +122,7 @@ export function runChain(src, S, F, matrices) {
     const out = new Uint8Array(S * S * 4), { e, b } = integerMatrix(m);
     for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) {
       const i = (y * S + x) * 4;
-      const j = (((y + 2 * src[i + 1] - 255) % I) * S + (x + 2 * src[i] - 255) % I) * 4;
+      const j = (((y + 2 * field[i + 1] - 255) % I) * S + (x + 2 * field[i] - 255) % I) * 4;
       const d0 = Math.abs(cur[j] - src[i]), d1 = Math.abs(cur[j + 1] - src[i + 1]), d2 = Math.abs(cur[j + 2] - src[i + 2]);
       out[i] = fold(matrixValue(e[0][0] * d0 + e[0][1] * d1 + e[0][2] * d2 + b[0]));
       out[i + 1] = fold(matrixValue(e[1][0] * d0 + e[1][1] * d1 + e[1][2] * d2 + b[1]));
@@ -187,7 +196,7 @@ export function mixAlpha(V, S, digest, mixMatrix, select) {
 // Everything the browser computes for candidate `cand` at size S: V, the digest, and the
 // shape's alpha before the clip.
 export function finalImage(p, cand, S = p.size) {
-  const V = runChain(sourcePixels(cand, S), S, p.frame, p.matrices);
+  const V = runChain(sourcePixels(cand, S), fieldPixels(cand, S), S, p.frame, p.matrices);
   const { digest } = reduce(V, S, reductionLevels(S, p.frame));
   return { V, digest, alpha: mixAlpha(V, S, digest, p.mixMatrix, p.select) };
 }

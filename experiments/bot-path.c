@@ -1,6 +1,6 @@
 // Path-following bot against the digest. Each pixel of V depends on one pixel per round,
-// along its displacement path, so a bot can compute any pixel of V from the two pattern
-// tiles (a few KB) without intermediate images. Before the digest, the readout depended
+// along its displacement path, so a bot can compute any pixel of V from the source alone,
+// without intermediate images. Before the digest, the readout depended
 // only on the rightmost selected pixel of the rows it reaches, so a bot scanned those rows
 // from the right and stopped at the first selected pixel. With the digest every interior
 // pixel of V enters every pixel of the shape, so the bot must compute all of them; this
@@ -15,6 +15,10 @@
 // Before the torus, offsets drifted right and down and random rects collided, so
 // sum_r |D^r(P)| was about 43% of the browser's R * S^2 even with the digest.
 //
+// A bot can also deduplicate: V_k(q) is a function of the source values along q's path,
+// so it computes each distinct sequence once (dedupNodes). With stripes in the source,
+// almost every sequence is distinct; on a source of flat rectangles about a quarter were.
+//
 // Input: the native evaluator's (eval.c); run with
 //   node experiments/bot-input.mjs 60 | ./bot-path
 #define main eval_main
@@ -22,24 +26,25 @@
 #undef main
 #include <time.h>
 
-static uint8_t CT[64 * 64 * 2], FT[64 * 64 * 2];
-static int CXI[4096], CYI[4096], FXI[4096], FYI[4096], CW, FW;
-static void setupPaths(const Pat *cp, const Pat *fp) {
-  tile(cp, CT); tile(fp, FT); CW = cp->w; FW = fp->w;
-  for (int i = 0; i < S; i++) { CXI[i] = mod(i - cp->dx, cp->w); CYI[i] = mod(i - cp->dy, cp->h); FXI[i] = mod(i - fp->dx, fp->w); FYI[i] = mod(i - fp->dy, fp->h); }
-}
-static inline uint32_t srcAt(int x, int y) {
-  const uint8_t *f = &FT[(FYI[y] * FW + FXI[x]) * 2];
-  return (uint32_t)f[0] | (uint32_t)f[1] << 8 | (uint32_t)CT[(CYI[y] * CW + CXI[x]) * 2] << 16;
+// Per candidate: the source value of every torus pixel (the field plus the stripes) and
+// the pixel it reads, D(q). Cheap, and any bot would compute them first.
+static uint32_t *SRCV; static int32_t *NEXT;
+static void setupPaths(const Pat *fp, int ns, const Pat *sp) {
+  int I = S - F;
+  static uint8_t ft[64 * 64 * 3], st[MAXSTRIPES][64 * 64 * 3];
+  tile(fp, ft); for (int k = 0; k < ns; k++) tile(&sp[k], st[k]);
+  for (int y = 0; y < I; y++) for (int x = 0; x < I; x++) {
+    const uint8_t *f = at(fp, ft, x, y); int v[3] = { f[0], f[1], f[2] };
+    for (int k = 0; k < ns; k++) { const uint8_t *q = at(&sp[k], st[k], x, y); for (int c = 0; c < 3; c++) v[c] += q[c]; }
+    SRCV[y * I + x] = (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16;
+    NEXT[y * I + x] = (y + 2 * f[1] - 255) % I * I + (x + 2 * f[0] - 255) % I;
+  }
 }
 // V at (x, y) from its own path on the torus of side I: q_0 = (x, y), q_k = D(q_{k-1}).
 // V_0 = source, and round r gives V_r(q) = fold(M_r |V_{r-1}(D q) - src(q)|).
 static uint32_t pathValue(int x, int y) {
-  int I = S - F; uint32_t sv[65];
-  for (int n = 0; n <= R; n++) {
-    sv[n] = srcAt(x, y);
-    x = (x + 2 * (int)(sv[n] & 255) - 255) % I; y = (y + 2 * (int)(sv[n] >> 8 & 255) - 255) % I;
-  }
+  int I = S - F, q = y * I + x; uint32_t sv[65];
+  for (int n = 0; n <= R; n++) { sv[n] = SRCV[q]; q = NEXT[q]; }
   uint32_t v = sv[R];
   for (int i = R - 1; i >= 0; i--) {
     const int *e = E[R - 1 - i], *b = B[R - 1 - i]; uint32_t s = sv[i];
@@ -90,8 +95,8 @@ static void pathHeights(int *out, long *selEvaluated) {
     out[j] = y - y0;
   }
 }
-static void fullHeights(const Pat *cp, const Pat *fp, uint8_t *alpha, int *out) {
-  chain(S, cp, fp, alpha);
+static void fullHeights(const Pat *fp, int ns, const Pat *sp, uint8_t *alpha, int *out) {
+  chain(S, fp, ns, sp, alpha);
   int maxx[4096];
   for (int y = 0; y < S; y++) { maxx[y] = -1; if (y == 0 || y >= S - F) continue; for (int x = 0; x < S - F; x++) if (alpha[(long)y * S + x]) maxx[y] = x; }
   int y = 1;
@@ -106,10 +111,29 @@ static long coneNodes(void) {
     memset(nxt, 0, (size_t)I * I);
     for (int y = 0; y < I; y++) for (int x = 0; x < I; x++) if (cur[y * I + x]) {
       total++;
-      uint32_t s = srcAt(x, y);
-      nxt[(y + 2 * (int)(s >> 8 & 255) - 255) % I * I + (x + 2 * (int)(s & 255) - 255) % I] = 1;
+      nxt[NEXT[y * I + x]] = 1;
     }
     memcpy(cur, nxt, (size_t)I * I);
+  }
+  return total;
+}
+// Nodes a deduplicating bot must evaluate: V_k(q) is a function of the source values
+// along q's path of length k + 1, so equal sequences give equal nodes. id_k(q) numbers
+// the distinct pairs (src(q), id_{k-1}(D q)); their count per round is the work left.
+static long dedupNodes(void) {
+  int I = S - F; long n = (long)I * I, total = 0, cap = 1; while (cap < 4 * n) cap <<= 1;
+  static int32_t *id, *nid; static uint64_t *keys; static int32_t *vals;
+  if (!id) { id = malloc(n * 4); nid = malloc(n * 4); keys = malloc(cap * 8); vals = malloc(cap * 4); }
+  for (long q = 0; q < n; q++) id[q] = (int32_t)SRCV[q];  // round 0: the source value itself
+  for (int r = 1; r <= R; r++) {
+    memset(vals, 0xff, cap * 4); int32_t count = 0;
+    for (long q = 0; q < n; q++) {
+      uint64_t k = (uint64_t)SRCV[q] << 32 | (uint32_t)id[NEXT[q]], h = (k * 0x9E3779B97F4A7C15ull) >> 20;
+      long j = h & (cap - 1); while (vals[j] >= 0 && keys[j] != k) j = (j + 1) & (cap - 1);
+      if (vals[j] < 0) { keys[j] = k; vals[j] = count++; }
+      nid[q] = vals[j];
+    }
+    total += count; int32_t *t = id; id = nid; nid = t;
   }
   return total;
 }
@@ -124,22 +148,24 @@ int main(void) {
   if (!ok) return 2;
   buildVal();
   uint8_t *alpha = malloc((long)S * S); IMG = calloc((size_t)S * S, 4); TMP = calloc((size_t)S * S, 4);
-  Pat cp, fp; int jobs = 0, same = 0; double tFull = 0, tPath = 0; long sel = 0, nodes = 0;
+  long I = S - F;
+  SRCV = malloc(I * I * 4); NEXT = malloc(I * I * 4);
+  static Pat fp, sp[MAXSTRIPES]; int jobs = 0, same = 0; double tFull = 0, tPath = 0; long sel = 0, nodes = 0, dedup = 0;
   for (;;) {
-    if (!readPat(&cp, 0, &ok)) break;
-    readPat(&fp, 1, &ok);
+    if (!readPat(&fp, 1, &ok)) break;
+    int ns = rd(&ok); for (int k = 0; k < ns; k++) readPat(&sp[k], 0, &ok);
     int a[16], b[16];
-    double t0 = now(); fullHeights(&cp, &fp, alpha, a); double t1 = now();
-    setupPaths(&cp, &fp); pathHeights(b, &sel); double t2 = now();
-    nodes += coneNodes();
+    double t0 = now(); fullHeights(&fp, ns, sp, alpha, a); double t1 = now();
+    setupPaths(&fp, ns, sp); pathHeights(b, &sel); double t2 = now();
+    nodes += coneNodes(); dedup += dedupNodes();
     tFull += t1 - t0; tPath += t2 - t1; jobs++;
     same += memcmp(a, b, J * sizeof(int)) == 0;
   }
-  long I = S - F;
   printf("%d candidates, path bot agrees on %d\n", jobs, same);
   printf("whole torus (eval.c):        %.2f ms per candidate, %ld nodes, as the browser\n", tFull / jobs, R * I * I);
   printf("one path per interior pixel: %.2f ms per candidate, %ld nodes\n", tPath / jobs, R * I * I);
   printf("least work, each node once:  %.0f nodes (%.1f%% of the browser's)\n", (double)nodes / jobs, 100.0 * nodes / jobs / ((double)R * I * I));
+  printf("least work, equal paths once: %.0f nodes (%.1f%% of the browser's)\n", (double)dedup / jobs, 100.0 * dedup / jobs / ((double)R * I * I));
   printf("selection evaluated where the readout looks: %.0f pixels (%.0f%% of the interior)\n", (double)sel / jobs, 100.0 * sel / jobs / (I * (I - 1)));
   return 0;
 }

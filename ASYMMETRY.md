@@ -239,8 +239,10 @@ pixels whose final red and green values fall in fixed sets, so the server never
 evaluates a decoy. Since then the chain runs on a 448 by 448 torus with a
 permutation field and a digest of the whole result enters every shape pixel
 (README, "Why every pixel counts"), so the cheapest exact bot does all of the
-browser's node evaluations: about 15 ms per candidate against 82 ms in Chromium 141
-and 56 ms in Firefox 157.
+browser's node evaluations: about 16 ms per candidate against about 100 ms in
+Chromium 141 and 68 ms in Firefox 157. Stripes one pixel wide in the source keep a
+bot from deduplicating paths that see the same source values, which on a source of
+flat rectangles left only a quarter of the nodes.
 
 The one engine kernel that escapes the interpreter gap is Skia's SVG filter
 pipeline, reachable from CSS through `shape-outside: url(svg)`: Blink rasterizes the

@@ -8,16 +8,16 @@
 // Usage: node experiments/stage-probe.mjs [chromium|firefox|webkit|ff:<firefox path> ...]
 import { launch, readSvg } from './engines.mjs';
 import { deriveParams, candidateSvg, chainFilter, digestFilters } from '../src/raster/puzzle.js';
-import { sourcePixels, runChain, reduce, reductionLevels, finalImage, shapeAlpha, matrixValue, integerMatrix, fold } from '../src/raster/model.js';
+import { sourcePixels, fieldPixels, runChain, reduce, reductionLevels, finalImage, shapeAlpha, matrixValue, integerMatrix, fold } from '../src/raster/model.js';
 
 const T = 128;
 const p0 = deriveParams('probe', 'x'), p = { ...p0, size: T }, cand = p.cands[0];
-const I = T - p.frame, src = sourcePixels(cand, T);
+const I = T - p.frame, src = sourcePixels(cand, T), field = fieldPixels(cand, T);
 const interior = img => { const out = new Uint8Array(T * T * 4); for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * T + x) * 4; out.set(img.subarray(i, i + 3), i); out[i + 3] = 255; } return out; };
 
 // Model images for the first two rounds, primitive by primitive.
 function stages() {
-  const map = interior(src); for (let i = 2; i < map.length; i += 4) map[i] = 0;
+  const map = interior(field);
   const out = [['map', map], ['source', interior(src)]];
   let cur = interior(src);
   p.matrices.slice(0, 2).forEach((m, r) => {
@@ -25,7 +25,7 @@ function stages() {
     for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = (y * T + x) * 4, j = ((y % I) * T + x % I) * 4; tiled.set(cur.subarray(j, j + 4), i); }
     out.push([`r${r} wrap`, tiled]);
     const d = new Uint8Array(T * T * 4);
-    for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * T + x) * 4, j = ((y + 2 * src[i + 1] - 255) * T + x + 2 * src[i] - 255) * 4; d.set(tiled.subarray(j, j + 3), i); d[i + 3] = 255; }
+    for (let y = 0; y < I; y++) for (let x = 0; x < I; x++) { const i = (y * T + x) * 4, j = ((y + 2 * field[i + 1] - 255) * T + x + 2 * field[i] - 255) * 4; d.set(tiled.subarray(j, j + 3), i); d[i + 3] = 255; }
     out.push([`r${r} displace`, d]);
     const b = new Uint8Array(T * T * 4);
     for (let i = 0; i < T * T * 4; i += 4) if (d[i + 3]) { for (let c = 0; c < 3; c++) b[i + c] = Math.abs(d[i + c] - src[i + c]); b[i + 3] = 255; }
@@ -63,7 +63,7 @@ function compare(name, got, want) {
 
 const which = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit'];
 const model = stages(), levels = reductionLevels(T, p.frame);
-const V = runChain(src, T, p.frame, p.matrices);
+const V = runChain(src, field, T, p.frame, p.matrices);
 for (const name of which) {
   const browser = await launch(name); const page = await browser.newPage();
   console.log(`== ${name} ${browser.version}`);
