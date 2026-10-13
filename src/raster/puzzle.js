@@ -107,18 +107,22 @@ function rearrangement(next, n) {
   for (const i of order) { out.push([start[i], pieces[i], ((at - start[i] + rot) % n + n) % n]); at += pieces[i]; }
   return out;
 }
-// The stripes: a pattern of one-pixel columns (or rows) with a random color each. Two
+// The source: four patterns of one-pixel columns or rows with a random color each. Two
 // column patterns with coprime periods repeat only after 23 * 21 = 483 > 448 pixels, two
 // row patterns after 25 * 19 = 475, so on the torus no two columns, and no two rows,
-// carry the same stripe values. Red takes the field plus the column stripes, green the
-// field plus the row stripes, blue all four, with ranges that keep every channel in
-// 128..253: values must stay at 128 or more, where WebKit's displacement does not alter
-// them, and the plus-lighter sums never clamp.
-export const STRIPES = [['col', 23, [0, 48], [128, 32]], ['col', 21, [0, 48], [0, 32]], ['row', 25, [0, 48], [0, 32]], ['row', 19, [0, 48], [0, 32]]];
-function stripePattern(next, [dir, n, [lo, span], [blo, bspan]]) {
+// carry the same stripes. The source is the first pattern, 224..255 per channel, minus
+// the other three, 0..31 each, so every channel depends on all four periods and stays in
+// 131..255: values must stay at 128 or more, where WebKit's displacement does not alter
+// them. The first pattern is the SourceGraphic, drawn alone; the other three are built
+// in the filter from floods and subtracted by difference blends (chainFilter). WebKit
+// draws the SourceGraphic into a linear-light buffer
+// (LegacyRenderSVGResourceFilter::applyResource), so layers composited in it would add
+// in linear light; one layer per image keeps every value exact.
+export const SOURCE = [['col', 23, 224], ['col', 21, 0], ['row', 25, 0], ['row', 19, 0]];
+function stripePattern(next, [dir, n, lo]) {
   const rects = Array.from({ length: n }, (_, k) => {
-    const v = lo + next(span), b = blo + next(bspan);
-    return dir === 'col' ? { x: k, y: 0, w: 1, h: 1, c: [v, 0, b] } : { x: 0, y: k, w: 1, h: 1, c: [0, v, b] };
+    const c = [lo + next(32), lo + next(32), lo + next(32)];
+    return dir === 'col' ? { x: k, y: 0, w: 1, h: 1, c } : { x: 0, y: k, w: 1, h: 1, c };
   });
   return dir === 'col' ? { w: n, h: 1, dx: next(n), dy: 0, bg: rects[0].c, rects } : { w: 1, h: n, dx: 0, dy: next(n), bg: rects[0].c, rects };
 }
@@ -130,7 +134,7 @@ export function candidateSpec(p, next) {
     for (const [x, w, dx] of rearrangement(next, n)) rects.push({ x, y, w, h, c: [value(dx), gy, 0] });
   }
   const fieldPat = { w: n, h: n, dx: next(n), dy: next(n), bg: rects[0].c, rects };
-  return { fieldPat, stripes: STRIPES.map(s => stripePattern(next, s)) };
+  return { fieldPat, stripes: SOURCE.map(s => stripePattern(next, s)) };
 }
 
 // Which pixels form the shape. After the last matrix a pixel is in the shape when its
@@ -269,12 +273,34 @@ const matrixValues = m => m.map(x => +x.toFixed(9)).join(' ');
 const foldTransfer = (input, result, crop = '') => `<feComponentTransfer in="${input}" ${crop} result="${result}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`;
 const filterElement = (id, body) => `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${body}</filter>`;
 
-// The chain filter: the flood-built map, then rounds of wrap (the interior tiled over the
+// A stripe pattern over the interior, built from floods as the map is: one flood per
+// stripe, as long as the interior, merged over one period and tiled, so that the tile's
+// origin sits where the pattern's does.
+function floodStripes(q, id, I) {
+  const col = q.h === 1, nodes = [];
+  let out = '';
+  q.rects.forEach((r, k) => {
+    const [x, y, w, h] = col ? [q.dx + r.x, 0, r.w, I] : [0, q.dy + r.y, I, r.h];
+    out += `<feFlood x="${x}" y="${y}" width="${w}" height="${h}" flood-color="rgb(${r.c.join(',')})" result="${id}f${k}"/>`; nodes.push(`${id}f${k}`);
+  });
+  const [x, y, w, h] = col ? [q.dx, 0, q.w, I] : [0, q.dy, I, q.h];
+  out += `<feMerge x="${x}" y="${y}" width="${w}" height="${h}" result="${id}c">${nodes.map(n => `<feMergeNode in="${n}"/>`).join('')}</feMerge>`;
+  return out + `<feTile in="${id}c" x="0" y="0" width="${I}" height="${I}" result="${id}"/>`;
+}
+
+// The chain filter: the flood-built map, the source (SourceGraphic minus the flood-built
+// stripes, model.js, sourcePixels), then rounds of wrap (the interior tiled over the
 // image), displacement, difference blend with the source, matrix and fold, the blend,
-// matrix and fold cropped to the interior. Its result is V (model.js, runChain).
+// matrix and fold cropped to the interior. Its result is V (model.js, runChain). Each
+// subtraction is a difference blend whose first input is the larger in every channel.
 export function chainFilter(p, cand) {
   const S = p.size, I = S - p.frame, crop = `x="0" y="0" width="${I}" height="${I}"`;
-  let chain = floodMap(p, cand) + `<feOffset in="SourceGraphic" dx="0" dy="0" ${crop} result="s0"/>`, n = 0;
+  let chain = floodMap(p, cand), prev = 'SourceGraphic', n = 0;
+  cand.stripes.slice(1).forEach((q, k, rest) => {
+    const out = k === rest.length - 1 ? 's0' : `u${k}`;
+    chain += floodStripes(q, `t${k}`, I) + `<feBlend in="${prev}" in2="t${k}" mode="difference" ${crop} result="${out}"/>`;
+    prev = out;
+  });
   for (const m of p.matrices) {
     chain += `<feTile in="s${n}" x="0" y="0" width="${S}" height="${S}" result="s${n + 1}"/>`; n++;
     // Not cropped: WebKit fetches a displacement's input only inside the displacement's
@@ -282,7 +308,7 @@ export function chainFilter(p, cand) {
     // (FEDisplacementMapSoftwareApplier::apply), and reads reach up to I + 62, into the
     // wrapped copies in the frame. The blend after it crops to the interior again.
     chain += `<feDisplacementMap in="s${n}" in2="map" scale="510" xChannelSelector="R" yChannelSelector="G" result="s${n + 1}"/>`; n++;
-    chain += `<feBlend in="s${n}" in2="SourceGraphic" mode="difference" ${crop} result="s${n + 1}"/>`; n++;
+    chain += `<feBlend in="s${n}" in2="s0" mode="difference" ${crop} result="s${n + 1}"/>`; n++;
     chain += `<feColorMatrix in="s${n}" type="matrix" values="${matrixValues(m)}" ${crop} result="s${n + 1}"/>`; n++;
     chain += foldTransfer(`s${n}`, `s${n + 1}`, crop); n++;
   }
@@ -333,8 +359,7 @@ export function candidateSvg(p, cand, { levels = Infinity, clip = true } = {}) {
   const S = p.size, F = p.frame;
   const digest = digestFilters(p).slice(0, levels);
   const pat = (id, q) => `<pattern id="${id}" width="${q.w}" height="${q.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${q.dx} ${q.dy})"><rect width="${q.w}" height="${q.h}" fill="rgb(${q.bg.join(',')})"/>${rectsOf(q)}</pattern>`;
-  const layers = cand.stripes.map((_, k) => `<rect width="${S}" height="${S}" fill="url(#s${k})" style="mix-blend-mode:plus-lighter"/>`).join('');
-  let body = `<g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#f)"/>${layers}</g>`;
+  let body = `<g filter="url(#x)"><rect width="${S}" height="${S}" fill="url(#s)"/></g>`;
   digest.forEach((_, l) => { body = `<g filter="url(#l${l})">${body}</g>`; });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
     // The clip, applied after the filters so it does not change their input, keeps only
@@ -345,7 +370,7 @@ export function candidateSvg(p, cand, { levels = Infinity, clip = true } = {}) {
     // which Blink up to at least 141 ignores when it builds the shape and later versions
     // do not.
     `<clipPath id="k"><rect y="1" width="${S - F}" height="${S - F - 1}"/></clipPath>` + digest.join('') +
-    cand.stripes.map((q, k) => pat('s' + k, q)).join('') + pat('f', cand.fieldPat) + chainFilter(p, cand) + `</defs>` +
+    pat('s', cand.stripes[0]) + chainFilter(p, cand) + `</defs>` +
     (clip ? `<g clip-path="url(#k)">${body}</g>` : body) + `</svg>`;
 }
 

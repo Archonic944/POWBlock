@@ -26,16 +26,16 @@
 #undef main
 #include <time.h>
 
-// Per candidate: the source value of every torus pixel (the field plus the stripes) and
-// the pixel it reads, D(q). Cheap, and any bot would compute them first.
+// Per candidate: the source value of every torus pixel (the first stripe pattern minus
+// the others) and the pixel it reads, D(q). Cheap, and any bot would compute them first.
 static uint32_t *SRCV; static int32_t *NEXT;
 static void setupPaths(const Pat *fp, int ns, const Pat *sp) {
   int I = S - F;
   static uint8_t ft[64 * 64 * 3], st[MAXSTRIPES][64 * 64 * 3];
   tile(fp, ft); for (int k = 0; k < ns; k++) tile(&sp[k], st[k]);
   for (int y = 0; y < I; y++) for (int x = 0; x < I; x++) {
-    const uint8_t *f = at(fp, ft, x, y); int v[3] = { f[0], f[1], f[2] };
-    for (int k = 0; k < ns; k++) { const uint8_t *q = at(&sp[k], st[k], x, y); for (int c = 0; c < 3; c++) v[c] += q[c]; }
+    const uint8_t *f = at(fp, ft, x, y), *g = at(&sp[0], st[0], x, y); int v[3] = { g[0], g[1], g[2] };
+    for (int k = 1; k < ns; k++) { const uint8_t *q = at(&sp[k], st[k], x, y); for (int c = 0; c < 3; c++) v[c] -= q[c]; }
     SRCV[y * I + x] = (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16;
     NEXT[y * I + x] = (y + 2 * f[1] - 255) % I * I + (x + 2 * f[0] - 255) % I;
   }

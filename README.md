@@ -10,16 +10,17 @@ The server hands the browser a page of N candidates. Each candidate is a float
 whose `shape-outside` is a small SVG image, and the browser has to find out how
 tall each of four short paragraphs becomes when its lines wrap around that float.
 
-1. **The image.** The SVG draws a 512 by 512 source from a displacement field and
-   four stripe patterns one pixel wide, and pushes its 448 by 448 interior through 8 rounds of SVG filters: a
-   displacement map that moves each pixel by an amount read from the source, a
-   difference blend against the source, a color matrix and a fold. The interior is
-   a torus: before each round it is tiled over the image, so a displacement that
-   runs off the right or bottom edge comes back in on the left or top, and the
-   displacement field is a permutation of the torus. The stripes give every pixel
-   of the source its own value. Source and patterns derive
-   from the server's secret and the nonce, so every candidate is unique and the
-   output is chaotic.
+1. **The image.** The SVG draws a 512 by 512 pattern of one-pixel stripes. Its
+   filter subtracts three more stripe patterns to make the source, and pushes the
+   source's 448 by 448 interior through 8 rounds of SVG filters: a displacement map
+   that moves each pixel by an amount read from a displacement field, a difference
+   blend against the source, a color matrix and a fold. The interior is a torus:
+   before each round it is tiled over the image, so a displacement that runs off
+   the right or bottom edge comes back in on the left or top, and the displacement
+   field is a permutation of the torus. The stripes keep the source from
+   repeating, so no two pixels' paths see the same source values. Field and stripes
+   derive from the server's secret and the nonce, so every candidate is unique and
+   the output is chaotic.
 2. **The digest.** Five more filter groups fold every interior pixel of the
    chain's result into one digest pixel, and every pixel is blended with the
    digest before the shape is selected. Every pixel the chain computes therefore
@@ -84,8 +85,9 @@ its path, so two paths that see the same source values give the same node, and a
 bot that numbers the distinct sequences computes each only once. On a source of
 flat rectangles that left 21 to 28% of the nodes: neighbours, and pixels a field
 cell apart, often saw identical sequences, and the output repeated exactly under a
-shift of one pixel on 9 to 13% of pixels. With the stripes it leaves 99.998%, and no
-shift repeats more than about 0.001% of pixels, as for unrelated pixels.
+shift of one pixel on 9 to 13% of pixels. With the stripes it leaves all but about
+one node per candidate, and no shift, including shifts by the stripes' periods,
+repeats more than about 0.001% of pixels, as for unrelated pixels.
 
 The first row is the old puzzle: about a sixth of the browser's work was enough.
 The digest makes P the whole interior, but positive offsets push every path right
@@ -124,11 +126,17 @@ The pieces, each needed for the bound:
   and does the same to each band's columns. Every shift is then odd, as the
   displacement scale of 510 requires, and p -> p + o(p) is a bijection of the torus.
 - **Stripes.** Two column patterns of periods 23 and 21 and two row patterns of
-  periods 25 and 19, one pixel per stripe with random values, are added to the field
-  with plus-lighter: red gets the column stripes, green the row stripes, blue all
-  four. The products 483 and 475 exceed 448, so no two columns or rows of the torus
-  carry the same stripes. Every channel stays in 128..253. The map is built from the
-  field alone, so the source's red and green no longer equal the offsets.
+  periods 25 and 19, one pixel per stripe with a random color. The products 483 and
+  475 exceed 448, so no two columns or rows of the torus carry the same stripes.
+  The source is the first pattern, 224..255 per channel, minus the other three,
+  0..31 each, so every channel depends on all four periods and stays in 131..255.
+  A channel that depended on only some of them would repeat exactly under shifts
+  by their multiples. The SVG draws only the first pattern; the filter builds the
+  other three from floods, as it builds the map, and subtracts them with
+  difference blends. WebKit draws the `SourceGraphic` into a linear-light buffer
+  (`LegacyRenderSVGResourceFilter::applyResource`), so layers composited there add
+  in linear light: a version that added the stripes with plus-lighter matched in
+  Chromium and Firefox and failed every candidate in WebKit and Safari.
 
 A digest has about 20 bits, so a bot that guessed it instead of computing it would
 first need a guess that the offsets confirm; with about one candidate value in a
@@ -231,23 +239,23 @@ Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
 
 | Measure | Value |
 | --- | --- |
-| client per candidate: Chromium 141, Firefox 157 | about 100 and 68 ms |
-| native bot per candidate, the whole torus (`eval.c`), the least work possible | about 16 ms |
-| native bot per candidate, one path per interior pixel (`experiments/bot-path.c`) | about 29 ms |
+| client per candidate: Chromium 141, Firefox 157 | about 105 and 68 ms |
+| native bot per candidate, the whole torus (`eval.c`), the least work possible | about 17 ms |
+| native bot per candidate, one path per interior pixel (`experiments/bot-path.c`) | about 30 ms |
 | server per puzzle, one core | about 17 ms per planted candidate plus 20 ms; decoys cost nothing |
 | server per puzzle, 41 candidates, 1 planted, one core | about 36 ms |
-| client per puzzle, 41 candidates: Chromium, Firefox | about 4.1 and 2.8 s |
-| page, 41 candidates: raw, gzip, brotli | 1.8 MB, 135 KB, 46 KB |
+| client per puzzle, 41 candidates: Chromium, Firefox | about 4.3 and 2.8 s |
+| page, 41 candidates: raw, gzip, brotli | 1.9 MB, 151 KB, 49 KB |
 | noscript client, time to pass | the client time plus a 1 s refresh delay |
 
 At the defaults the client spends about 100 times what the server does. The
-cheapest exact bot computes every node the browser computes, about 16 ms per
+cheapest exact bot computes every node the browser computes, about 17 ms per
 candidate, an edge of about 6 times over Chromium and 4 over Firefox. Before the
 digest, a bot that scanned the reached rows from the right along each pixel's path
 needed about 7 ms, and one that also evaluated each needed node once would have
 needed about a sixth of the browser's work. In Chromium the digest's last two
 levels and the mix cost about 20 ms per candidate; the displacement over the whole
-image, which WebKit needs, and the stripe layers add more. With
+image, which WebKit needs, and the source's floods and blends add more. With
 one planted candidate, a bot that does the work stops at the first match, after
 21 of 41 evaluations on average, and a bot that skips the work and guesses
 succeeds 1 time in 41. Every wrong guess locks the challenge, so rate-limit
@@ -279,8 +287,8 @@ challenges per client. More planted candidates make both much harder: with 4 of
 - The server does not rate-limit challenges itself; put it behind a limiter.
 - Hidden background tabs may not run layout. That case is untested.
 - A bot that learns the distribution of real readings from 10,000 candidates and
-  ranks the 41 candidates by offset likelihood needs 21.09 to 21.15 evaluations,
-  against 21 in random order, and 21.01 to 21.19 at period 31
+  ranks the 41 candidates by offset likelihood needs 21.12 to 21.32 evaluations,
+  against 21 in random order, and 20.84 to 20.99 at period 31
   (`experiments/readout-leak.py`). The line widths were narrowed with the stripes:
   with the old widths the last paragraph ended near the float's bottom, where every
   line fits, its readings bunched mod 17, and a bot needed only 20.3.

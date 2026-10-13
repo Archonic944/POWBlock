@@ -11,7 +11,8 @@
 // then one job per candidate until end of input:
 //   the field pattern, then K, then K stripe patterns, each as
 //   w h dx dy bgR bgG bgB nrects, then nrects x (x y w h R G B)
-// The source is the sum of all patterns per channel; the offsets come from the field.
+// The source is the first stripe pattern minus the others, per channel; the offsets
+// come from the field.
 // Output, one line per job: the J paragraph heights.
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,9 +76,9 @@ static void chain(int s, const Pat *fp, int ns, const Pat *sp, uint8_t *alpha) {
   pats[0] = fp; tiles[0] = ft; for (int k = 0; k < ns; k++) { pats[k + 1] = &sp[k]; tiles[k + 1] = st[k]; }
   for (int k = 0; k <= ns; k++) for (int i = 0; i < I; i++) { xi[k][i] = mod(i - pats[k]->dx, pats[k]->w) * 3; yi[k][i] = mod(i - pats[k]->dy, pats[k]->h) * pats[k]->w * 3; }
   for (int y = 0; y < I; y++) for (int x = 0; x < I; x++) {
-    const uint8_t *f = &ft[yi[0][y] + xi[0][x]];
-    int v0 = f[0], v1 = f[1], v2 = f[2];
-    for (int k = 1; k <= ns; k++) { const uint8_t *q = &tiles[k][yi[k][y] + xi[k][x]]; v0 += q[0]; v1 += q[1]; v2 += q[2]; }
+    const uint8_t *f = &ft[yi[0][y] + xi[0][x]], *g = &tiles[1][yi[1][y] + xi[1][x]];
+    int v0 = g[0], v1 = g[1], v2 = g[2];
+    for (int k = 2; k <= ns; k++) { const uint8_t *q = &tiles[k][yi[k][y] + xi[k][x]]; v0 -= q[0]; v1 -= q[1]; v2 -= q[2]; }
     long i = (long)y * s + x;
     src[i] = (uint32_t)v0 | (uint32_t)v1 << 8 | (uint32_t)v2 << 16;
     int tx = x + 2 * f[0] - 255, ty = y + 2 * f[1] - 255;  // offsets 1..63, wrapped
@@ -136,6 +137,10 @@ static int readPat(Pat *p, int field, int *ok) {
   return *ok;
 }
 
+// Least and greatest value of channel c over a pattern's background and rects.
+static int patMin(const Pat *p, int c) { int v = p->bg[c]; for (int k = 0; k < p->n; k++) if (p->r[k].c[c] < v) v = p->r[k].c[c]; return v; }
+static int patMax(const Pat *p, int c) { int v = p->bg[c]; for (int k = 0; k < p->n; k++) if (p->r[k].c[c] > v) v = p->r[k].c[c]; return v; }
+
 static void heights(const Pat *fp, int ns, const Pat *sp, uint8_t *alpha) {
   chain(S, fp, ns, sp, alpha);
   int maxx[4096];
@@ -173,8 +178,15 @@ int main(void) {
   static Pat fp, sp[MAXSTRIPES];
   for (;;) {
     if (!readPat(&fp, 1, &ok)) { if (!ok) break; return 2; }
-    int ns = rd(&ok); if (!ok || ns < 0 || ns > MAXSTRIPES) return 2;
+    int ns = rd(&ok); if (!ok || ns < 1 || ns > MAXSTRIPES) return 2;
     for (int k = 0; k < ns; k++) if (!readPat(&sp[k], 0, &ok)) return 2;
+    // The source must stay in 128..255: the first pattern's least value minus the
+    // others' greatest.
+    for (int c = 0; c < 3; c++) {
+      int v = patMin(&sp[0], c);
+      for (int k = 1; k < ns; k++) v -= patMax(&sp[k], c);
+      if (v < 128) return 2;
+    }
     heights(&fp, ns, sp, alpha);
     printf("\n");
   }

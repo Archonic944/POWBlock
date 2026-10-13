@@ -1,15 +1,16 @@
 // Exact model of the raster chain browsers evaluate for a shape-outside SVG image.
 //
-// The SVG draws the field pattern and four stripe patterns composited with
-// plus-lighter (puzzle.js, candidateSpec). The field gives the displacement: its red and
-// green are 128..159, so every offset is 1..63 and never negative, as engines round a
-// negative offset differently (WebKit computes int(k + 0.5), truncating toward zero).
-// The stripes, one pixel wide, give every pixel of the source its own value: two column
-// patterns with coprime periods add to red and blue, two row patterns to green and blue,
-// so no row or column of the torus repeats. Without them the source was flat rectangles,
-// many paths saw the same source values, and since a pixel's value is a function of the
-// source values along its path, a bot that deduplicated paths evaluated only about a
-// quarter of the nodes. The map is built from the field alone.
+// Each candidate has a field pattern and four stripe patterns (puzzle.js,
+// candidateSpec). The field gives the displacement: its red and green are 128..159, so
+// every offset is 1..63 and never negative, as engines round a negative offset
+// differently (WebKit computes int(k + 0.5), truncating toward zero). The SVG draws the
+// first stripe pattern; the filter builds the field and the other three from floods.
+// The source is the first stripe pattern minus the other three: one-pixel columns with
+// coprime periods 23 and 21 and rows with periods 25 and 19, so no row or column of the
+// torus repeats and every channel depends on all four. Without them the source was flat
+// rectangles, many paths saw the same source values, and since a pixel's value is a
+// function of the source values along its path, a bot that deduplicated paths evaluated
+// only about a quarter of the nodes.
 // The chain runs on the interior, I x I pixels with I = S - F, as a torus: before each
 // round the previous result's interior is tiled over the image, so the frame of width F
 // along the right and bottom edges holds wrapped copies and a read at p + o lands on
@@ -19,7 +20,7 @@
 //   feTile             the interior over the image: the wrap
 //   feDisplacementMap  (scale 510, nearest sampling): the pixel is fetched from
 //                      (x + 2R - 255, y + 2G - 255) of the tiled result, where R, G
-//                      are the source's red and green
+//                      are the field's red and green
 //   feBlend difference with the source: v = |moved - source| per channel, alpha 255
 //   feColorMatrix      3x3 block with entries in halves, bias (n + 1/4)/255, alpha
 //                      (0 0 0 0 1): v = clamp(round-half-up(sum e_ij k_j + n + 1/4));
@@ -78,10 +79,11 @@ export const FIELD_CELL = 32;
 // The displacement field: red and green give the offsets 2v - 255.
 export const fieldPixels = (cand, size) => patternPixels(cand.fieldPat, size);
 
-// The source the filters read: the field plus every stripe pattern, per channel.
+// The source the chain reads: the first stripe pattern minus the others, per channel,
+// 131..255.
 export function sourcePixels(cand, size) {
-  const a = fieldPixels(cand, size);
-  for (const pat of cand.stripes) { const b = patternPixels(pat, size); for (let i = 0; i < a.length; i++) if (i % 4 !== 3) a[i] += b[i]; }
+  const [first, ...rest] = cand.stripes, a = patternPixels(first, size);
+  for (const pat of rest) { const b = patternPixels(pat, size); for (let i = 0; i < a.length; i++) if (i % 4 !== 3) a[i] -= b[i]; }
   return a;
 }
 

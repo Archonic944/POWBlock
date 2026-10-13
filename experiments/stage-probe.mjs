@@ -1,7 +1,8 @@
 // Per-stage comparison of each engine's filter raster with the integer model, for the
 // SVG as puzzle.js builds it, at 128 px (a 64 px interior torus and a 64 px frame): the
-// flood-built map, the source, every primitive of the first two rounds, the chain's
-// result V, the image after each digest level but the last, and the final shape's alpha.
+// flood-built map, the source (SourceGraphic minus the flood-built stripes), every
+// primitive of the first two rounds, the chain's result V, the image after each digest
+// level but the last, and the final shape's alpha.
 // Values are compared where the model's alpha is 255: elsewhere engines may leave
 // anything (the displacement covers the frame, and WebKit does not clear a cropped
 // primitive's surroundings in the final image), and no later stage reads it.
@@ -40,13 +41,14 @@ function stages() {
   return out;
 }
 
-// The chain filter truncated after `n` of its primitives past the map (0 = the map itself).
+// The chain filter showing the map (n = 0), the source (n = 1), or the result of the
+// first n - 1 primitives of the rounds.
 function chainUpTo(n) {
   const full = chainFilter(p, cand);
   const body = full.replace(/^<filter[^>]*>|<\/filter>$/g, '');
-  const mapEnd = body.indexOf('<feOffset in="SourceGraphic"');
-  const prims = body.slice(mapEnd).match(/<fe(?:ComponentTransfer.*?<\/feComponentTransfer>|[A-Za-z]+[^>]*\/>)/g);
-  const chain = body.slice(0, mapEnd) + (n === 0 ? '<feOffset in="map" dx="0" dy="0"/>' : prims.slice(0, n).join('').replace(/ result="[^"]*"\/>$/, '/>').replace(/ result="[^"]*">(<feFunc[^]*<\/feComponentTransfer>)$/, '>$1'));
+  const roundsAt = body.indexOf('<feTile in="s0"');
+  const prims = body.slice(roundsAt).match(/<fe(?:ComponentTransfer.*?<\/feComponentTransfer>|[A-Za-z]+[^>]*\/>)/g);
+  const chain = body.slice(0, roundsAt) + (n < 2 ? `<feOffset in="${n ? 's0' : 'map'}" dx="0" dy="0"/>` : prims.slice(0, n - 1).join('').replace(/ result="[^"]*"\/>$/, '/>').replace(/ result="[^"]*">(<feFunc[^]*<\/feComponentTransfer>)$/, '>$1'));
   return candidateSvg(p, cand, { levels: 0, clip: false }).replace(/<filter id="x"([^>]*)>.*?<\/filter>/s, `<filter id="x"$1>${chain}</filter>`);
 }
 
