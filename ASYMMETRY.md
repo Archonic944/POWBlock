@@ -1,8 +1,11 @@
 # Is there a path to asymmetry?
 
-Parts 1 to 6 are the record of the flexbox and font approaches, whose code has
-since been removed from the repository; Part 7 describes the raster puzzle in
-`src/raster/`.
+This document records earlier designs and measurements. Parts 1 to 6 describe the
+removed flexbox and font approaches; Part 7 describes the earlier raster chain.
+The current implementation uses shrinking displacement rounds, with every working
+pixel consumed by the next round and a direct four-gap readout. See README.md for
+the construction and current validation; the timings and shortcuts below belong
+to their stated historical designs.
 
 The question: can a CSS puzzle be built so that a bot's best evaluator is not much
 faster than the browser's layout engine? Server cost is a separate matter and is

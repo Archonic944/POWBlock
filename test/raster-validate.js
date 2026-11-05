@@ -1,12 +1,12 @@
-// Checks the raster puzzle against Chromium: pixel exactness of the shape at 128x128,
-// every paragraph height at full size, and the raster time per candidate.
+// Checks the raster puzzle against Chromium: pixel exactness of the four readout strips at
+// 128x128, every reading at full size, and the raster time per candidate.
 // Usage: node test/raster-validate.js [nonces]
 import { chromium } from 'playwright';
 // CHROME_CHANNEL=chrome tests the installed Google Chrome, CHROME_PATH a given binary;
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
 import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js';
-import { finalImage, evaluateCandidate, shapeAlpha } from '../src/raster/model.js';
+import { finalImage, evaluateCandidate } from '../src/raster/model.js';
 
 const count = Number(process.argv[2] ?? 3);
 const browser = await chromium.launch(launchOptions());
@@ -15,17 +15,17 @@ let allOk = true;
 for (let i = 0; i < count; i++) {
   const p = deriveParams('validate', `r${i}`);
   // 1. Pixel exactness of the shape at 128x128 through a canvas.
-  const T = 128, small = { ...p, size: T };
-  const cand = p.cands[0];
+  const T = 128, small = deriveParams('validate', `r${i}`, { size: T, candidates: 1 });
+  const cand = small.cands[0];
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg(small, cand)).toString('base64'), T });
-  const { alpha } = finalImage(p, cand, T);
-  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === shapeAlpha(alpha, T, k, p.frame)) exact++;
-  // 2. Paragraph heights for every candidate on the real page, versus the model.
+  const { alpha } = finalImage(small, cand);
+  let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === alpha[k]) exact++;
+  // 2. The four line positions for every candidate on the real page, versus the model.
   await page.setContent(renderPage(p));
   await page.waitForTimeout(1500);
   const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
-  const ms = await page.evaluate(() => { const f = document.querySelector('r-f'); const t0 = performance.now(); f.style.width = f.style.height = '513px'; void document.body.offsetHeight; return performance.now() - t0; });
+  const ms = await page.evaluate(() => { const f = document.querySelector('r-f'); const t0 = performance.now(); f.style.width = f.style.height = `${f.getBoundingClientRect().height + 1}px`; void document.body.offsetHeight; return performance.now() - t0; });
   let heightsOk = 0;
   const details = [];
   p.cands.forEach((c, n) => { const m = evaluateCandidate(p, c).heights; const same = m.join() === blink[n].join(); if (same) heightsOk++; details.push(`${n + 1}:${m.join('/')}${same ? '' : '!=' + blink[n].join('/')}`); });

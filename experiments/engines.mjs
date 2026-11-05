@@ -35,7 +35,8 @@ export async function launch(name, { dpr = 1, javaScriptEnabled = true } = {}) {
     };
   }
   const pw = await import('playwright');
-  const browser = await pw[name].launch();
+  const options = name === 'chromium' ? (process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {}) : {};
+  const browser = await pw[name].launch(options);
   return {
     version: browser.version(),
     async newPage() {

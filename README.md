@@ -1,299 +1,290 @@
-# csspow
+# POWBOX
 
-Proof of work for clients with JavaScript disabled. The work is done by the
-browser's rendering engine, the answer leaves the page as an image request, and
-the server is plain Node.
+A browser proof of work (POW) through SVG filter math! **No JavaScript required for the client.** Passes automatically on Firefox (126+), Chromium (105+), and WebKit (16+), with no interaction from the user required.
 
-## The puzzle
+## Why a proof of work?
 
-The server hands the browser a page of N candidates. Each candidate is a float
-whose `shape-outside` is a small SVG image, and the browser has to find out how
-tall each of four short paragraphs becomes when its lines wrap around that float.
+A proof of work is a small puzzle that gets sent to your browser. It requires a little bit of computation and is completed (usually automatically, via JavaScript) within a few seconds.
 
-1. **The image.** The SVG draws a 512 by 512 pattern of one-pixel stripes. Its
-   filter subtracts three more stripe patterns to make the source, and pushes the
-   source's 448 by 448 interior through 8 rounds of SVG filters: a displacement map
-   that moves each pixel by an amount read from a displacement field, a difference
-   blend against the source, a color matrix and a fold. The interior is a torus:
-   before each round it is tiled over the image, so a displacement that runs off
-   the right or bottom edge comes back in on the left or top, and the displacement
-   field is a permutation of the torus. The stripes keep the source from
-   repeating, so no two pixels' paths see the same source values. Field and stripes
-   derive from the server's secret and the nonce, so every candidate is unique and
-   the output is chaotic.
-2. **The digest.** Five more filter groups fold every interior pixel of the
-   chain's result into one digest pixel, and every pixel is blended with the
-   digest before the shape is selected. Every pixel the chain computes therefore
-   decides every pixel of the shape, and the browser, which rasterizes the image
-   to find the float's shape, runs all of it. A bot gets no shortcut, as the next
-   section explains.
-3. **The measurement.** A pixel is in the shape when its final red value is in
-   one fixed set of 8 values and its green value in another, so about 0.4% of
-   pixels are in for any candidate. Lines of a paragraph beside the float can only
-   start on rows where the shape leaves enough free width, so the paragraph height
-   depends on the rightmost selected pixel of every row. Four stacked paragraphs
-   with different line widths give four heights.
-4. **The answer.** Each paragraph closes a `position: relative` wrapper that also
-   holds the paragraphs before it. An absolutely positioned reader with `top: 0`
-   and `bottom: 0` takes the wrapper's height and is a size container. The
-   reader's container name picks the remainder mod 17 that the candidate needs,
-   and the rule for that name is a size query listing every height with that
-   remainder, each as a range of plus or minus half a pixel (2,048 ranges in 68
-   rules, the same on every page). A match sets `background-image` to
-   `/pow/<nonce>/<n>-<j>.gif`. That request is the answer; the browser does not
-   know it answered anything. A one-line probe above the paragraphs makes every
-   reading on a layout made before the shape image loads larger than any height
-   in the lists, so a stale layout never fires a beacon.
-5. **The trapdoor.** K of the N candidates are planted: the server ran the chain
-   itself with an exact model of the browsers' arithmetic and chose their offsets
-   so all four beacons fire. The other candidates carry uniformly random offsets,
-   and the real readings are close enough to uniform mod 17 that a bot ranking
-   candidates by offset likelihood saves no measurable work. The server
-   evaluates a decoy only if all four of its beacons arrive, which happens by
-   chance with probability 1/17^4, on about 1 page in 2,100. If the model then
-   says the browser could not have read those heights, the challenge is locked.
-6. **The pass.** A meta refresh fires after the load event, which waits for the
-   beacon images, so the work is done before the browser moves on. `/continue`
-   grants a signed pass cookie once all K planted candidates have been claimed.
+Their purpose is to guard against bots. While there is no reason that a bot cannot solve, it makes bot traffic orders of magnitude more expensive, decreasing their throughput. With a proof-of-work, websites are more resistant to denial-of-service attacks
 
-ASYMMETRY.md records why flexbox and text shaping could not deny a bot a shortcut
-and how the raster puzzle gets the bot's edge down to about 4 to 6 times.
+## Why no JavaScript?
 
-## Why every pixel counts
+Enabling JavaScript in your browser carries security risks.
 
-Each pixel of the chain's result depends on one pixel per round, along its
-displacement path, and the readout depends only on the rightmost selected pixel of
-the rows the paragraphs reach. Without the digest, a bot computed just the pixels
-it scanned from the right of those rows, each from its own path through the two
-small pattern tiles, and skipped the rest.
+Almost all of us still have JavaScript in our browsers enabled. Still, some people don't, and some websites try to support them. No-JS captchas already exist for these kinds of sites, but there hasn't been a no-JS automatic proof of work yet.
 
-The least work any exact bot can do follows from the model alone. Write P for the
-pixels whose final values the readout needs and D for one displacement step. P
-needs round 8 on P, round 7 on D(P), round 6 on D(D(P)), and so on, so a bot that
-evaluates every (round, pixel) node it needs exactly once evaluates the sum over r
-of |D^r(P)| nodes. `experiments/bot-path.c` counts it and checks the bot against
-the evaluator; on 60 candidates per row:
+## The work
 
-| Design | interior pixels the readout needs | least node evaluations, as a share of the browser's |
-| --- | --- | --- |
-| no digest | 28 to 32% | 14 to 17% |
-| digest only | 100% | 41 to 43% |
-| digest on a torus with a permutation field | 100% | 100% |
+Work comes from filtering a large SVG (1024 x 1024) through multiple rounds of [SVG displacement filters](https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/feDisplacementMap).
+A displacement filter uses another image's (the displacement map's) color values as a key to translate pixels.
 
-A bot can also deduplicate. A node's value is a function of the source values along
-its path, so two paths that see the same source values give the same node, and a
-bot that numbers the distinct sequences computes each only once. On a source of
-flat rectangles that left 21 to 28% of the nodes: neighbours, and pixels a field
-cell apart, often saw identical sequences, and the output repeated exactly under a
-shift of one pixel on 9 to 13% of pixels. With the stripes it leaves all but about
-one node per candidate, and no shift, including shifts by the stripes' periods,
-repeats more than about 0.001% of pixels, as for unrelated pixels.
+The key thing about this filter is that it causes **computational work** to happen automatically when your browser renders an SVG. This is the basis for the entire JavaScript-free proof of work.
 
-The first row is the old puzzle: about a sixth of the browser's work was enough.
-The digest makes P the whole interior, but positive offsets push every path right
-and down, so the top left of the early rounds lies on no path, and independent
-random rectangles let two pixels read the same pixel, so some pixels are read by
-none. The torus removes the edges and the permutation removes the collisions, so
-|D^r(P)| = |P| in every round and the least work is every blend, matrix and fold the
-browser computes. Only the displacement covers more: the frame too, as WebKit
-requires (below), which the next primitive discards.
+The client receives an SVG of size 1024x1024 that's essentially random, unpredictable noise. It also gets a smaller displacement map to use for the displacement filter.* 
 
-The pieces, each needed for the bound:
+For each pixel, the browser has to:
+1. read the displacement map (a separate 32x32 image sent by the server), 
+2. compute the new position of that pixel using colors from the displacement map, and 
+3. move the pixel in a new image. 
 
-- **Digest.** Inside one filter, Skia caches a result only for an identical requested
-  rectangle (`SkImageFilter_Base::filterImage`), so a fold that read the chain at
-  several offsets would recompute the chain for each. Each fold level is therefore
-  its own filter on a nested group: an outer filter's `SourceGraphic` is the inner
-  group's rendered result, computed once however often it is read. A level reads
-  its input at up to 16 offsets (`feOffset`), combines the copies with difference
-  blends, folds into 128..255 and writes the result into the frame with `feMerge`,
-  so the interior passes through unchanged. The interior folds into the right frame
-  strip, then into the bottom-right 64 by 64 corner, then 4 by 4 at a time to one
-  pixel. Difference-only steps keep the digest close to uniform, about 6.7 of 7
-  bits per channel; a step with a matrix shrinks values toward 128.
-- **Broadcast.** The digest pixel is tiled over the image in three steps of 8 by 8
-  copies. Firefox's `feTile` copies one tile at a time
-  (`FilterNodeTileSoftware::Render`), so tiling a 1 by 1 source over 512 by 512
-  pixels cost it 20 ms per candidate.
-- **Torus.** Before each round an `feTile` copies the interior over the frame, so a
-  read at p + o lands on (p + o) mod 448. The blend, matrix and fold are cropped to
-  the interior. The displacement is not: WebKit fetches a displacement's input only
-  inside the displacement's own region and reads anything outside it as transparent
-  (`FEDisplacementMapSoftwareApplier::apply`), and the reads reach into the frame's
-  wrapped copies. Cropping it broke every candidate in WebKit and Safari.
-- **Permutation field.** The 32 by 32 field cell, which divides 448, cuts its rows
-  into bands of even heights, rearranges them and rotates them by an odd amount,
-  and does the same to each band's columns. Every shift is then odd, as the
-  displacement scale of 510 requires, and p -> p + o(p) is a bijection of the torus.
-- **Stripes.** Two column patterns of periods 23 and 21 and two row patterns of
-  periods 25 and 19, one pixel per stripe with a random color. The products 483 and
-  475 exceed 448, so no two columns or rows of the torus carry the same stripes.
-  The source is the first pattern, 224..255 per channel, minus the other three,
-  0..31 each, so every channel depends on all four periods and stays in 131..255.
-  A channel that depended on only some of them would repeat exactly under shifts
-  by their multiples. The SVG draws only the first pattern; the filter builds the
-  other three from floods, as it builds the map, and subtracts them with
-  difference blends. WebKit draws the `SourceGraphic` into a linear-light buffer
-  (`LegacyRenderSVGResourceFilter::applyResource`), so layers composited there add
-  in linear light: a version that added the stripes with plus-lighter matched in
-  Chromium and Firefox and failed every candidate in WebKit and Safari.
+This happens about a million times (1024x1024). The final result is a **permutation of the old image.** Since gajillions of permutations exist, this specific one is impossible to guess. The client has to *actually* do the work!*
 
-A digest has about 20 bits, so a bot that guessed it instead of computing it would
-first need a guess that the offsets confirm; with about one candidate value in a
-million, guessing costs far more than computing.
+That's just one round of the computation. Through more SVG filters (feBlend, feColorMatrix, feComponentTransfer), the image is **split into sixteen tiles**, and each tile is merged with the other tiles, one by one. That leaves us with one tile, making the image 1/4 of it's original width and height.
 
-## One model for every engine
+In other words, each time we run the displacement map, we shrink the image, again and again until it's just four pixels.
 
-Chromium, Firefox and Safari compute every pixel and every line position the
-same way, and one integer model predicts all of them. Each place the engines
-differed is neutralized in the page itself, the same way for every engine, except
-one Firefox rule:
+![Candidate diagram](artifacts/candidate-diagram/diagram.png)
+*A diagram of the whole process.*
 
-- **Displacement rounding.** WebKit computes `x + int(k + 0.5)`, which lands a
-  negative offset k on k + 1. Map values are 128 to 159, so offsets are 1 to 63.
-- **Displacement color.** WebKit passes a displacement's input through 8-bit
-  linearRGB and back, which changes 73 values below 128 and none above. Every
-  displaced image holds 128 to 255 only: the source does, and a fold
-  `max(w, 255 - w)` after each matrix brings its output back into that range.
-  The torus's tiles copy those values unchanged.
-- **Tainted maps.** Firefox and WebKit treat a displacement map derived from the
-  rendered element as tainted and skip the displacement, as the spec requires.
-  The map is rebuilt inside the filter from `feFlood` primitives.
-- **Matrix arithmetic.** Firefox uses 1/128 fixed point and Skia floats. Entries
-  are halves and biases sit a quarter step from any rounding boundary. A matrix's
-  three rows are distinct: with equal red and green rows in the selecting matrix,
-  red always equals green, and a pixel is selected only when one value is in both
-  sets. With probability (15/16)^8 none is, so about one secret in ten selected no
-  pixel at all, every candidate read the same heights, and the planted candidate
-  showed in its offsets.
-- **Digest arithmetic.** Difference blends are exact on opaque pixels of any value:
-  Skia computes s + d - 2 min(s, d) for opaque inputs, and Firefox passes difference
-  to Skia. Offsets, tiles and merges copy pixels.
-- **Shape selection.** Engines turn `shape-image-threshold` into a byte
-  differently (Blink truncates, Firefox floors, WebKit rounds), so the shape is
-  built from alpha that is exactly 0 or 255: a discrete table marks selected red
-  and green values, and a matrix sets alpha to their logical AND.
-- **Edges.** Older Blink ignores the image's last column. The SVG clips everything
-  but the interior, which also keeps the frame, where the torus's copies and the
-  digest's work live, out of the shape.
-- **Anchors.** WebKit does not evaluate container queries against the size of an
-  anchor-positioned container, and Firefox does not re-lay out an anchor-sized box
-  when its anchor moves. The readers use no anchors.
-- **Device pixel ratio.** Firefox rasterizes the shape at device pixels. Its ratio
-  is always 60/n for an integer n, so a Firefox-only rule per n zooms the puzzle by
-  n/60, and the half-pixel ranges of the readout absorb the float error that
-  zoom brings.
+Rinse and repeat through more rounds of the same filters, and before you know it, we have a 4x4 image! The final round reduces the image from 4x4 to 4x1, instead of what you'd expect, 1x1. That's to facilitate the next step.
+
+![A meme](artifacts/powmeme.jpg)
+*Those four pixels are the result of all our browser's hard work...*
+
+
+> \* Well, maybe not. The image isn't a fully random jumble of pixels, since that would be very expensive to send to the browser. Not great to send a 3MB image to each client during a DDoS attack (which is where a proof of work is useful). Instead, the image is semi-random, using a non-periodic repeating pattern of colored lines. In early experiments, it didn't seem like this generation method could be exploited, but you never know...
+
+## The proof
+
+Now that we have performed the displacement filters, how do we read the values back to the server? With JavaScript, it would be easy: you just write some code that sends a rasterized output to the server. Without JavaScript, we have to get creative.
+
+First, we turn each color into `(R + G + B) mod 17` using the `[filter name]` SVG filter. These "magic numbers" (which is what I will be calling them, since they aren't technically colors anymore) are what are read to the server. Then, we add another SVG filter ([filter name]) at the end of the chain.
+
+That last filter basically turns our image into four 17-pixel-tall vertical strips, stacked on top of each other. Using the [filter] filter, we poke one hole (1px tall horizontal transparent line) into each strip. Each of the hole's y-levels correspond to the magic number. So, if all of the magic numbers were 0, there would be a hole at the top of each strip.
+
+[diagram of "hole-poking" with example, minimal text]
+> I know this is a little confusing because it looks like one long strip. But, it's four separate strips, I promise.
+
+For the final readout, we create four HTML paragraphs. The goal is essentially to make the height of each of these paragraphs match the height of each strip. As in, if the magic number is 7, the height should be 7 (or 8, whatever). That way, using CSS size queries, we can read the magic numbers out to the server.
+
+To do this, we use the CSS `fill-inside` property (I'm not sure if that's the right one). [explanation of property, like how it makes text not  overlap with the content of the svg] Each of the four paragraph starts at the beginning of one of the strips, and continues until the hole. That's because of what we put in the paragraph: one 1-pixel tall line of "text." The browser keeps looking for a spot to put the text, until it finds the hole. The height of the paragraph gets extended until we reach the hole, making the height of the paragraph magic number + 1.
+
+[some sorta image/diagram here]
+
+But that's not all! Now it's time to report the results. To do this, we let the browser choose a nice background image for the paragraph.
+
+The rules for a background image are simple: the paragraph has a unique background image to be fetched based on the paragraph's height. We can do this with [CSS size queries](mozilla doc links). We only fetch the background image if the paragraph's height `mod 17` is zero, and that background image is tied to a specific puzzle.
+
+And thus, we can check the client's solution to the puzzle.
+
+## Asymmetry
+
+Let's say your no-JS-friendly site is getting hit with some sort of DDoS attack. There's tens of thousands of requests coming at you every second.
+
+Luckily, you have POWBLOCK in place. These bots would have to spend a ton of time solving SVG puzzles, reducing their throughput, and reducing how many other attacks they can juggle at once. Unless *they don't do the puzzles, and report false answers instead.*
+
+And because you need to check if the answer is correct, *YOU* have to do the puzzle.
+
+Now it's you stuck with all the work, and you just made the attack worse. We need **asymmetry**: less work is done per puzzle by the server than the client. With a traditional hash-based proof of work, asymmetry is easy top achieve. The server only calculates one hash while the client has to try thousands. 
+
+We will never achieve that level of cryptographic asymmetry in CSS, but we can get close through **decoys**.
+
+There's a few steps involved in this:
+
+### 1. Send a lot more puzzles
+
+The idea is to make the server have to do less work than the client.
+To make this happen, we send many different puzzles, some of which are "decoys" that don't matter and are *not*
+solved by the server. Not knowing which is which, the client solves every puzzle, like a total sucker, preventing the server from being drowned with the same amount of work as the client.
+
+### 2. Make sure decoys don't trigger a hit
+
+
+Recall from the previous section that each puzzle has a binary output: it either "hits" (paragraph height is a multiple of 17), querying the associated background image, or doesn't. If we send the client a lot of problems, only one of them should "hit". If the client reports the correct one as a hit, then we let them through. If they report a decoy as a hit, then we have to block them; if we didn't block them, they could just report every puzzle as a hit.
+
+That leaves a problem: under our current architecture, assuming decoys are randomly generated, there is a 1/17 chance that decoys naturally hit. To narrow these odds, we group four puzzles into one puzzle, making the odds $\frac{1}{17^4}$. The background image is only requested if all four puzzles are a hit. There is a still a very small chance that a decoy will hit, resulting in a false block from the site.
+
+### 3. Rig one puzzle to be correct
+
+Under that model, there is a 0.0012% chance that **any** puzzle is correct, including decoys. Since the server only receives information if a puzzle **hits**, we need at least one puzzle to be correct. Therefore, we can rig one puzzle during generation to be correct. Preliminary observation has not shown a quickly observable difference in a "rigged" puzzle (defeating our decoy solution).
+
+## Disadvantages over a traditional proof of work
+
+
+- **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. Rendering is almost completely the same across every browser. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring POWBox to be updated. It's possible that POWBox will stop working if it is not updated for a few years.
+- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with POWBox's default configuration, bots can just guess one out of the [number] puzzles, and since it's a binary outcome, there is a 1 in [how many puzzles do we send again] chance that a bot slips through. So, server operators naturally must blackhole IPs that fail more than a couple times, which is just generally annoying.
+- **Doesn't work in Tor Safest:** I had made the whole thing before having the sense to check if Tor's Safest configuration (the gold standard for secure browsing) supports SVG rendering. It does not. On the bright side, the browser already has its own no-JS cryptographic proof of work [built into the protocol](link), so this wouldn't be needed for Tor anyway. Security conscious users might choose to not render SVGs even if they are not using the Safest configuration, so, a more broadly compatible POW is still an avenue for future research.
+
+
+
+---
+
+to delete ... 
+## The computation
+
+Each candidate starts with a 1024 × 1024 image. Every round does the same thing:
+
+1. **Displace.** Wrap the current image at its edges and apply an SVG displacement
+   map. The map is a permutation: every input pixel is read exactly once.
+2. **Combine.** Divide the displaced image into sixteen tiles. Combine corresponding
+   pixels from those tiles, using a difference blend, a fixed color matrix, and a
+   component-transfer fold after each additional input.
+3. **Shrink.** The combined tile is the next round's input, with one quarter of the
+   width and height.
+
+The working sizes are **1024 → 256 → 64 → 16 → 4**. At the last round, the same
+operation runs at four vertically translated positions, producing four colors.
+Each position reads all sixteen remaining pixels. There is no separate digest
+pass, broadcast, or blend back into the original image.
+
+The source consists of four colored stripe patterns: two column patterns with
+periods 37 and 31, and two row patterns with periods 41 and 29. Their combined
+periods exceed the working image. The first pattern has channel values 224–255;
+subtracting the other three, each 0–31, keeps the source in 131–255.
+
+The operation that combines two RGB pixels `a` and `b` is:
+
+```
+d = abs(a - b)
+v = clamp(M * d + 64, 0, 255)
+result = max(v, 255 - v)
+
+M = [ 1  1 -1 ]
+    [ 1 -1  1 ]
+    [-1  1  1 ]
+```
+
+Every step uses integer bytes. The SVG uses a bias of `64.25/255` so different
+engine implementations round to those same integers. The fold keeps the next
+displacement's input in 128–255. The sixteen tile indices follow `(5*k) mod 16`,
+which visits every tile and starts with two tiles in different rows and columns.
+
+## Why the whole image is needed
+
+Every round partitions a permutation of its input into complete, disjoint groups.
+Every group produces one pixel for the next round. No working pixel is discarded,
+and every intermediate combine contributes to that group's result. Each of the
+four final colors uses all sixteen pixels of the last image, so each answer
+depends on the entire shared computation leading to those pixels.
+
+At the default size, all four answers use **1,048,620 color combines**. A solver
+following the computation cannot save work by inspecting only the right edge of
+some rows or only a few final pixels. Source stripes also avoid the repeated flat
+regions that previously allowed identical input sequences to be reused.
+
+This is a dependency argument, not a cryptographic lower bound. Native code can
+still implement the operations more efficiently than a browser. The tests check
+the permutation and complete coverage; `experiments/computation-stats.mjs` checks
+output frequencies and repeated first input pairs on reproducible samples.
+
+## The readout
+
+Each final color becomes `(R + G + B) mod 17`. The SVG draws four narrow strips,
+each seventeen pixels tall, with one transparent row at its computed value.
+
+One full-width, one-pixel line fits through each gap. Its containing paragraph is
+therefore 1–17 pixels tall. An absolutely positioned size container follows that
+height, and one of seventeen shared container-query rules requests the matching
+beacon image. Four fixed-height sections keep the readings independent.
+
+Before the SVG loads, its float is a solid square. Every line lands below that
+square, outside the accepted height range. No extra loading probe is needed.
+
+The server still supplies planted candidates and decoys, requires all four
+beacons for a claim, and grants a pass after all planted candidates are claimed.
+The candidate count, planted count, beacon protocol, lockout, and continuation
+flow are unchanged.
+
+After a pass, the success page keeps the completed candidates for the lifetime of
+the pass (one hour by default). Click a candidate to open its stage and gap diagram,
+computed heights, target heights, and comparison result. Decoys are faded and
+labeled. This review also works with JavaScript disabled; the displayed values are
+recomputed by the evaluator. Completed puzzles are held in memory and disappear
+when the server restarts.
+
+## Exactness across engines
+
+- Displacements are positive odd integers, `2*v - 255`, with map channels 128–159.
+  This avoids differences in rounding negative offsets.
+- The map is built from floods, merges, and tiles. Using the rendered source as
+  the displacement map would make it tainted in Firefox and WebKit.
+- Each field cell divides its working image. Equal even-sized row and column
+  bands are shuffled and rotated by odd amounts, preserving a permutation.
+- A 64-pixel wrap margin covers the displacement reads. The displacement primitive
+  includes that margin because WebKit restricts input reads to its own region.
+- Only colors in 128–255 enter a displacement; WebKit's conversion through 8-bit
+  linearRGB preserves those values. The other stripe patterns are subtracted in
+  the filter, avoiding differences in source compositing.
+- The matrix has integer coefficients and quarter-step biases; the fold table
+  also avoids rounding boundaries. The final shape's alpha is exactly 0 or 255.
+- Each round is a filter on a nested group. Its input is the preceding group's
+  rendered image, so reading sixteen tiles does not rerun earlier rounds.
+- Firefox rasterizes shapes at device pixels. Firefox-only zoom rules align the
+  puzzle to that grid; half-pixel query ranges absorb layout rounding. The readout
+  uses size container queries and ordinary absolute positioning, with no anchors
+  or style queries.
 
 ## Running
 
 ```
 npm install
-npm run serve            # http://localhost:8080
-                         # add ?show to the URL to watch the puzzle render
-                         # /?debug: no refresh; the server prints the browser's
-                         # measurements next to the model's for every candidate
-npm test                 # Chromium tests, client has JavaScript disabled
-npm run validate         # compare the model with Chromium on 10 puzzles
+npm run serve          # http://localhost:8080
+                       # Shows the four readings per candidate; /?show=0 hides them
+                       # /?debug disables refresh and logs measured/model heights
+npm test               # Chromium, including clients with JavaScript disabled
+npm run validate       # pixel and height comparisons on ten puzzles
+
+node experiments/stage-probe.mjs chromium firefox webkit
+node experiments/readout-probe.mjs chromium webkit
+node experiments/engine-validate.mjs webkit 1 1.25 1.5 2
+node experiments/computation-stats.mjs 5000 --pairs
 ```
 
-Puzzles can be generated ahead of time. Each pool entry is about 300 bytes (nonce,
-planted candidates and offsets); the page is rebuilt from it on
-demand, each entry is served once, and the server generates puzzles itself when the
-pool runs out. The pool is as sensitive as the secret: whoever holds it knows every
-answer.
+The server needs Node and a C compiler for `src/raster/eval.c`; it falls back to
+the JavaScript model without a compiler. Browser checks use Playwright. Set
+`CHROME_PATH` to use an installed Chromium binary, or `CHROME_CHANNEL=chrome` for
+Google Chrome. The engine probes also support `ff:<path>` for stock Firefox.
 
-Pools record offsets the model computed, so a pool made before a change to the
-chain, such as the digest, must be generated again.
+Defaults are in `src/raster/puzzle.js`:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| candidates | 41 | Images the browser computes |
+| plantedCount | 1 | Planted candidates required to pass |
+| size | 1088 | SVG side, including the wrap margin |
+| frame | 64 | Wrap margin |
+| period | 17 | Possible values of each of the four readings |
+
+`size - frame` must be a power of four from 4 to 4096. The image must also have
+room for the four readout sections. There are no separate round-count, selection-density,
+paragraph-width, or line-count parameters.
+
+Puzzles may be generated ahead of time:
 
 ```
 export POW_SECRET=$(node -e "console.log(crypto.randomBytes(32).toString('hex'))")
-node tools/generate-pool.mjs 50000 pool.jsonl     # one worker per core
+node tools/generate-pool.mjs 50000 pool.jsonl
 POW_POOL=pool.jsonl node src/server.js
 ```
 
-The server needs only Node, and a C compiler for the native evaluator in
-`src/raster/eval.c` (it falls back to JavaScript). The tests need Chromium for
-Playwright.
+Pool entries contain the answers and must be protected like the secret. **Generate
+new pools after this computation change**; earlier entries contain different answers.
 
-Open the page with JavaScript disabled to try it. In show mode each tile is one
-candidate: blue bars are the readout paragraphs wrapping around the float, black
-dots trace the rest of the shape's edge, and a box turns green when a beacon fires.
+## Validation and measurements
 
-## Parameters
+The tests compare the native and JavaScript models, prove complete dependency
+coverage for a small image, compare every intermediate SVG stage, exercise every
+possible readout channel byte and gap position, and run the no-JavaScript flow.
+CI additionally checks Chrome, Firefox, WebKit, and Safari across platforms.
 
-Defaults live in `src/raster/puzzle.js` and can be overridden with the server's
-`config` option.
+Local validation passed in Chromium 152, Firefox 148, and WebKit 26 on macOS:
+every intermediate pixel, final gap, and measured answer matched the evaluator.
+The no-JavaScript flow also passed at device pixel ratios 1, 1.25, and 2 in all
+three engines, plus 1.5 in Firefox and WebKit. Three default Chromium challenges
+took 3.46–3.53 seconds each, including the continuation flow.
 
-| Name | Default | Meaning |
-| --- | --- | --- |
-| candidates | 41 | N, floats the client rasterizes |
-| plantedCount | 1 | K, planted winners, all needed to pass |
-| size | 512 | float size in px |
-| frame | 64 | frame width; size - frame, the torus, must be a multiple of 64 |
-| rounds | 8 | filter rounds per candidate; work is (size - frame) squared times rounds |
-| paragraphs | 4 lists of line widths | readout paragraphs, 24 one-pixel lines each |
-| period | 17 | modulus of the readout |
-| selectPerBand | 1 | shape: per channel, values selected from each band of 16 in 128..255 |
+A local sample of 5,000 default-size candidates took about **11.9 ms per candidate**
+in the native evaluator. The four output distributions were consistent with
+uniformity in that sample; the joint chi-square statistic was 83,432 for 83,520
+degrees of freedom. All 65,536 first input pairs were distinct in the candidate
+checked by `--pairs`. These are measurements of the current construction, not the
+older full-size chain.
 
-## Measurements on the development container
+`ASYMMETRY.md` records the earlier designs and their measurements. Older experiments
+that rebuild those designs are historical; the stage probe, engine validation,
+computation statistics, and tests above cover the current implementation.
 
-| Measure | Value |
-| --- | --- |
-| client per candidate: Chromium 141, Firefox 157 | about 105 and 68 ms |
-| native bot per candidate, the whole torus (`eval.c`), the least work possible | about 17 ms |
-| native bot per candidate, one path per interior pixel (`experiments/bot-path.c`) | about 30 ms |
-| server per puzzle, one core | about 17 ms per planted candidate plus 20 ms; decoys cost nothing |
-| server per puzzle, 41 candidates, 1 planted, one core | about 36 ms |
-| client per puzzle, 41 candidates: Chromium, Firefox | about 4.3 and 2.8 s |
-| page, 41 candidates: raw, gzip, brotli | 1.9 MB, 151 KB, 49 KB |
-| noscript client, time to pass | the client time plus a 1 s refresh delay |
-
-At the defaults the client spends about 100 times what the server does. The
-cheapest exact bot computes every node the browser computes, about 17 ms per
-candidate, an edge of about 6 times over Chromium and 4 over Firefox. Before the
-digest, a bot that scanned the reached rows from the right along each pixel's path
-needed about 7 ms, and one that also evaluated each needed node once would have
-needed about a sixth of the browser's work. In Chromium the digest's last two
-levels and the mix cost about 20 ms per candidate; the displacement over the whole
-image, which WebKit needs, and the source's floods and blends add more. With
-one planted candidate, a bot that does the work stops at the first match, after
-21 of 41 evaluations on average, and a bot that skips the work and guesses
-succeeds 1 time in 41. Every wrong guess locks the challenge, so rate-limit
-challenges per client. More planted candidates make both much harder: with 4 of
-24, a bot needs 20 of 24 evaluations and a guess succeeds 1 time in 10,626.
-
-## Known limitations
-
-- Exactness is tested in CI on every push and weekly: Playwright's Chromium and
-  Chrome stable on Linux, Windows and macOS at device pixel ratios 1, 1.25 and
-  2; stock Firefox on all three at 1, 1.25, 1.5 and 2; real Safari on macOS;
-  Playwright's WebKit at 1, 1.25, 1.5 and 2. The digest and the torus were checked
-  locally in Chromium 141 and Firefox 157 (every stage at 128 px, every height and
-  beacon at full size, Firefox at 1, 1.25, 1.5 and 2); WebKit and Safari rely on
-  CI.
-- Needs size container queries (Chrome 105, Firefox 110, Safari 16) and
-  `shape-outside` with SVG filters. Passes: Firefox 148, 151 and 157,
-  Chromium 141, Safari 26 (Playwright WebKit). Firefox ESR 140 passes at device
-  pixel ratios 1 and 2 but not 1.25, where its zoom does not line puzzle pixels
-  up with device pixels. Firefox ESR 128 computes different shapes and fails at
-  every ratio. Safari on iOS is untested. The height lists make each page about 4 KB larger gzipped
-  than an arithmetic readout with container style queries, which Firefox only
-  has from 151.
-- Firefox and WebKit cache rasterized SVG images, so reloading the same puzzle is
-  nearly free. Puzzles never repeat, so this does not help a client.
-- Readout line boxes use `vertical-align: top` so their height never depends on
-  font metrics, which Blink rounds differently per device scale factor.
-- A bot can stop at its last planted hit, saving on average 1/(K+1) of the work.
-- The server does not rate-limit challenges itself; put it behind a limiter.
-- Hidden background tabs may not run layout. That case is untested.
-- A bot that learns the distribution of real readings from 10,000 candidates and
-  ranks the 41 candidates by offset likelihood needs 21.12 to 21.32 evaluations,
-  against 21 in random order, and 20.84 to 20.99 at period 31
-  (`experiments/readout-leak.py`). The line widths were narrowed with the stripes:
-  with the old widths the last paragraph ended near the float's bottom, where every
-  line fits, its readings bunched mod 17, and a bot needed only 20.3.
-- Each candidate's SVG carries the same 13 KB of digest filters. They come first in
-  the SVG and the data URL is percent-encoded, so gzip finds most repeats and
-  brotli, which browsers offer over HTTPS, all of them.
-- Some older probes in `experiments/` rebuild the chain as it was before the
-  digest and say so; `experiments/stage-probe.mjs` covers the current one.
+Firefox and WebKit can cache an identical SVG, so candidates must remain fresh.
+Background-tab behavior and Safari on iOS have not been validated. Challenge rate
+limiting remains the responsibility of the deployment.

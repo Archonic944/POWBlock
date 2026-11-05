@@ -1,4 +1,4 @@
-// Checks the raster puzzle end to end on any engine: every paragraph height on the
+// Checks the raster puzzle end to end on any engine: every slit reading on the
 // rendered page against the model, the beacons that would fire, and the noscript
 // pass against a live server. Usage:
 //   node experiments/engine-validate.mjs <engine> [dpr ...]

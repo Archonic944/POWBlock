@@ -2,7 +2,7 @@
   "name": "csspow",
   "version": "0.1.0",
   "private": true,
-  "description": "Proof of work in pure CSS: an SVG filter raster behind shape-outside, anchor positioning, container style queries, beacon readback",
+  "description": "No-JavaScript proof of work with shrinking SVG displacement rounds and a CSS shape readout",
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/raster.test.js",
