@@ -1,84 +1,96 @@
 # POWBOX
+-- to do: verify readme changes (convo in zed)
+-- verify safari fix
+-- change readme based on safari fix
 
-A browser proof of work (POW) through SVG filter math! **No JavaScript required for the client.** Passes automatically on Firefox (126+), Chromium (105+), and WebKit (16+), with no interaction from the user required.
+
+A browser proof of work (POW) through SVG filter math! **No JavaScript is required for the client.** Passes automatically on Firefox (126+), Chromium (105+), and WebKit (16+), with no interaction from the user required.
+
+Tested with default parameters, on the Apple M3 chip:
+
+| Browser / engine | Tested version | Average completion time |
+| --- | --- | --- |
+| Chromium | 155.0.8059.84 | 4.69 seconds |
+| Firefox | 148.0 | 4.57 seconds |
+| WebKit (Playwright, not Safari) | 26.0 | 11.16 seconds |
+| Safari | 26.6.2 | 11.09 seconds |
+
+Each average covers three challenges in a real browser window at device pixel ratio 1. JavaScript was disabled except in Safari's WebDriver session; the challenge page itself contains no scripts. Timing runs from navigation until the welcome page, including the continuation flow. In the WebKit runs, the winning beacon arrived after 2.53–4.63 seconds; in Safari, after 4.43–4.80 seconds. The full navigation took longer.
 
 ## Why a proof of work?
 
 A proof of work is a small puzzle that gets sent to your browser. It requires a little bit of computation and is completed (usually automatically, via JavaScript) within a few seconds.
 
-Their purpose is to guard against bots. While there is no reason that a bot cannot solve, it makes bot traffic orders of magnitude more expensive, decreasing their throughput. With a proof-of-work, websites are more resistant to denial-of-service attacks
+Their purpose is to guard against bots. While there is no reason that a bot cannot solve them, they make bot traffic more expensive, decreasing its throughput. With a proof of work, websites are more resistant to denial-of-service attacks.
 
 ## Why no JavaScript?
 
 Enabling JavaScript in your browser carries security risks.
 
-Almost all of us still have JavaScript in our browsers enabled. Still, some people don't, and some websites try to support them. No-JS captchas already exist for these kinds of sites, but there hasn't been a no-JS automatic proof of work yet.
+Almost all of us still have JavaScript in our browsers enabled. Still, some people don't, and some websites try to support them. No-JS captchas already exist for these kinds of sites, but to my knowledge, there hasn't been a no-JS automatic proof of work yet.
 
 ## The work
 
-Work comes from filtering a large SVG (1024 x 1024) through multiple rounds of [SVG displacement filters](https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/feDisplacementMap).
-A displacement filter uses another image's (the displacement map's) color values as a key to translate pixels.
+Work comes from filtering a large image (1024 x 1024) through multiple rounds of [SVG displacement filters](https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/feDisplacementMap).
+A displacement filter uses another image (called the displacement map) as a key to move pixels.
 
 The key thing about this filter is that it causes **computational work** to happen automatically when your browser renders an SVG. This is the basis for the entire JavaScript-free proof of work.
 
-The client receives an SVG of size 1024x1024 that's essentially random, unpredictable noise. It also gets a smaller displacement map to use for the displacement filter.* 
+The client receives an SVG of size 1024x1024 that's essentially random, unpredictable noise. It also gets a smaller displacement map to use for the displacement filter.*
 
-For each pixel, the browser has to:
-1. read the displacement map (a separate 32x32 image sent by the server), 
-2. compute the new position of that pixel using colors from the displacement map, and 
-3. move the pixel in a new image. 
+For each output pixel, the browser has to:
+1. read the displacement map (a repeating pattern up to 32x32 pixels),
+2. compute which input position to read using colors from the displacement map, and
+3. copy that pixel into a new image.
 
-This happens about a million times (1024x1024). The final result is a **permutation of the old image.** Since gajillions of permutations exist, this specific one is impossible to guess. The client has to *actually* do the work!*
+This happens about a million times (1024x1024). Our maps are constructed so that the final result is a **permutation of the old image.** Since gajillions of permutations exist, this specific one is impossible to guess. The client has to *actually* do the work!*
 
-That's just one round of the computation. Through more SVG filters (feBlend, feColorMatrix, feComponentTransfer), the image is **split into sixteen tiles**, and each tile is merged with the other tiles, one by one. That leaves us with one tile, making the image 1/4 of it's original width and height.
+That's just one round of the computation. Through more SVG filters (`feOffset`, `feBlend`, `feColorMatrix`, and `feComponentTransfer`), the displaced image is **split into sixteen tiles**, and corresponding pixels are combined. That leaves us with one tile, making the image 1/4 of its original width and height.
 
 In other words, each time we run the displacement map, we shrink the image, again and again until it's just four pixels.
 
 ![Candidate diagram](artifacts/candidate-diagram/diagram.png)
 *A diagram of the whole process.*
 
-Rinse and repeat through more rounds of the same filters, and before you know it, we have a 4x4 image! The final round reduces the image from 4x4 to 4x1, instead of what you'd expect, 1x1. That's to facilitate the next step.
+Rinse and repeat through more rounds of the same filters, and before you know it, we have a 4x4 image! The final round reduces the image from 4x4 to 1x4, instead of what you'd expect, 1x1. That's to facilitate the next step.
 
 ![A meme](artifacts/powmeme.jpg)
 *Those four pixels are the result of all our browser's hard work...*
 
 
-> \* Well, maybe not. The image isn't a fully random jumble of pixels, since that would be very expensive to send to the browser. Not great to send a 3MB image to each client during a DDoS attack (which is where a proof of work is useful). Instead, the image is semi-random, using a non-periodic repeating pattern of colored lines. In early experiments, it didn't seem like this generation method could be exploited, but you never know...
+> \* Well, maybe not. The image isn't a fully random jumble of pixels, since that would be very expensive to send to the browser. Not great to send a 3MB image to each client during a DDoS attack (which is where a proof of work is useful). Instead, the image is semi-random, using repeating patterns of colored lines. In early experiments, it didn't seem like this generation method could be exploited, but you never know...
 
 ## The proof
 
 Now that we have performed the displacement filters, how do we read the values back to the server? With JavaScript, it would be easy: you just write some code that sends a rasterized output to the server. Without JavaScript, we have to get creative.
 
-First, we turn each color into `(R + G + B) mod 17` using the `[filter name]` SVG filter. These "magic numbers" (which is what I will be calling them, since they aren't technically colors anymore) are what are read to the server. Then, we add another SVG filter ([filter name]) at the end of the chain.
+First, we turn each color into `(R + G + B) mod 17` using `feComponentTransfer` and `feColorMatrix`. These "magic numbers" (which is what I will be calling them, since they aren't technically colors anymore) are what trigger calls to the server.
 
-That last filter basically turns our image into four 17-pixel-tall vertical strips, stacked on top of each other. Using the [filter] filter, we poke one hole (1px tall horizontal transparent line) into each strip. Each of the hole's y-levels correspond to the magic number. So, if all of the magic numbers were 0, there would be a hole at the top of each strip.
+Then, using `feTile`, we turn our image into four 17-pixel-tall vertical strips, stacked on top of each other. Using `feBlend`, `feComponentTransfer`, and `feColorMatrix`, we poke one hole (a 1px tall horizontal transparent line) into each strip. Each hole's y-level corresponds to the magic number. So, if all of the magic numbers were 0, there would be a hole at the top of each strip.
 
-[diagram of "hole-poking" with example, minimal text]
 > I know this is a little confusing because it looks like one long strip. But, it's four separate strips, I promise.
 
-For the final readout, we create four HTML paragraphs. The goal is essentially to make the height of each of these paragraphs match the height of each strip. As in, if the magic number is 7, the height should be 7 (or 8, whatever). That way, using CSS size queries, we can read the magic numbers out to the server.
+For the final readout, we create four HTML paragraph-like blocks. The goal is essentially to make the height of each of these paragraphs match the height of each strip. As in, if the magic number is 7, the height should be 7 (8 actually, since the line itself adds a pixel). That way, using CSS size queries, we can read the magic numbers out to the server.
 
-To do this, we use the CSS `fill-inside` property (I'm not sure if that's the right one). [explanation of property, like how it makes text not  overlap with the content of the svg] Each of the four paragraph starts at the beginning of one of the strips, and continues until the hole. That's because of what we put in the paragraph: one 1-pixel tall line of "text." The browser keeps looking for a spot to put the text, until it finds the hole. The height of the paragraph gets extended until we reach the hole, making the height of the paragraph magic number + 1.
+To do this, we use the CSS [`shape-outside`](https://developer.mozilla.org/en-US/docs/Web/CSS/shape-outside) property on a float. It makes text flow around the opaque parts of the SVG. Each of the four paragraphs starts at the beginning of one of the strips, and continues until the hole. That's because of what we put in the paragraph: one 1-pixel-tall inline box. The browser keeps looking for a spot to put the text, until it finds the hole. The height of the paragraph gets extended until we reach the hole, making the height of the paragraph magic number + 1.
 
-[some sorta image/diagram here]
+But that's not all! Now it's time to report the results. To do this, we let the browser choose a nice background image for the paragraph. This is called a beacon image because requesting it signals to the server that a reading matched its target.
 
-But that's not all! Now it's time to report the results. To do this, we let the browser choose a nice background image for the paragraph.
+The rules for a background image are simple: each paragraph has a unique background image to be fetched if its height `mod 17` matches a target (0–16) sent by the server. We can do this with [CSS size queries](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries). We only fetch the background image if the paragraph's height `mod 17` matches its target, and that background image is tied to a specific puzzle and one of its four readings.
 
-The rules for a background image are simple: the paragraph has a unique background image to be fetched based on the paragraph's height. We can do this with [CSS size queries](mozilla doc links). We only fetch the background image if the paragraph's height `mod 17` is zero, and that background image is tied to a specific puzzle.
-
-And thus, we can check the client's solution to the puzzle.
+Once all four images have been requested, the client has officially claimed that puzzle as a hit. And thus, we can check the client's solution to the puzzle.
 
 ## Asymmetry
 
 Let's say your no-JS-friendly site is getting hit with some sort of DDoS attack. There's tens of thousands of requests coming at you every second.
 
-Luckily, you have POWBLOCK in place. These bots would have to spend a ton of time solving SVG puzzles, reducing their throughput, and reducing how many other attacks they can juggle at once. Unless *they don't do the puzzles, and report false answers instead.*
+Luckily, you have POWBOX in place. These bots would have to spend a ton of time solving SVG puzzles, reducing their throughput, and reducing how many other attacks they can juggle at once. Unless *they don't do the puzzles, and report false answers instead.*
 
 And because you need to check if the answer is correct, *YOU* have to do the puzzle.
 
-Now it's you stuck with all the work, and you just made the attack worse. We need **asymmetry**: less work is done per puzzle by the server than the client. With a traditional hash-based proof of work, asymmetry is easy top achieve. The server only calculates one hash while the client has to try thousands. 
+Now it's you stuck with all the work, and you just made the attack worse. We need **asymmetry**: less work is done per puzzle by the server than the client. With a traditional hash-based proof of work, asymmetry is easy to achieve. The server only calculates one hash while the client has to try thousands.
 
-We will never achieve that level of cryptographic asymmetry in CSS, but we can get close through **decoys**.
+We will likely never achieve that level of cryptographic asymmetry in CSS, but we can get close through **decoys**.
 
 There's a few steps involved in this:
 
@@ -86,25 +98,25 @@ There's a few steps involved in this:
 
 The idea is to make the server have to do less work than the client.
 To make this happen, we send many different puzzles, some of which are "decoys" that don't matter and are *not*
-solved by the server. Not knowing which is which, the client solves every puzzle, like a total sucker, preventing the server from being drowned with the same amount of work as the client.
+solved by the server. Not knowing which is which, the browser solves every puzzle, like a total sucker, preventing the server from being drowned with the same amount of computation as the client. Generating the puzzles is trivial compared to solving them.
 
 ### 2. Make sure decoys don't trigger a hit
 
 
-Recall from the previous section that each puzzle has a binary output: it either "hits" (paragraph height is a multiple of 17), querying the associated background image, or doesn't. If we send the client a lot of problems, only one of them should "hit". If the client reports the correct one as a hit, then we let them through. If they report a decoy as a hit, then we have to block them; if we didn't block them, they could just report every puzzle as a hit.
+Recall from the previous section that each reading either matches its target height, requesting its beacon image, or doesn't. A candidate "hits" only when all four readings match. With the default configuration, only the planted candidate should hit. If the client claims it, we let them through. If they claim a decoy, we block them; otherwise, they could just claim every candidate.
 
-That leaves a problem: under our current architecture, assuming decoys are randomly generated, there is a 1/17 chance that decoys naturally hit. To narrow these odds, we group four puzzles into one puzzle, making the odds $\frac{1}{17^4}$. The background image is only requested if all four puzzles are a hit. There is a still a very small chance that a decoy will hit, resulting in a false block from the site.
+That leaves a problem: with a randomly generated target, there is about a 1/17 chance that a reading naturally hits. To narrow these odds, we have four paragraph readings in each puzzle (one for each of the four colored pixels from the earlier section), making the odds $\frac{1}{17^4}$. There is still a very small chance that a decoy will hit, resulting in a false block from the site: about 0.048% per challenge with 40 decoys.
 
 ### 3. Rig one puzzle to be correct
 
-Under that model, there is a 0.0012% chance that **any** puzzle is correct, including decoys. Since the server only receives information if a puzzle **hits**, we need at least one puzzle to be correct. Therefore, we can rig one puzzle during generation to be correct. Preliminary observation has not shown a quickly observable difference in a "rigged" puzzle (defeating our decoy solution).
+Under that model, there is a 0.0012% chance that **each** puzzle hits by chance. Since the server needs to let the client through, and there's no readout for incorrect puzzles, we need at least one puzzle to be correct. Therefore, we can rig one puzzle during generation to be correct: solve it, and set each target to its calculated paragraph height `mod 17`. Preliminary observation has not shown a quickly observable difference in a "rigged" puzzle (which would defeat our decoy solution).
 
 ## Disadvantages over a traditional proof of work
 
 
-- **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. Rendering is almost completely the same across every browser. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring POWBox to be updated. It's possible that POWBox will stop working if it is not updated for a few years.
-- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with POWBox's default configuration, bots can just guess one out of the [number] puzzles, and since it's a binary outcome, there is a 1 in [how many puzzles do we send again] chance that a bot slips through. So, server operators naturally must blackhole IPs that fail more than a couple times, which is just generally annoying.
-- **Doesn't work in Tor Safest:** I had made the whole thing before having the sense to check if Tor's Safest configuration (the gold standard for secure browsing) supports SVG rendering. It does not. On the bright side, the browser already has its own no-JS cryptographic proof of work [built into the protocol](link), so this wouldn't be needed for Tor anyway. Security conscious users might choose to not render SVGs even if they are not using the Safest configuration, so, a more broadly compatible POW is still an avenue for future research.
+- **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. The puzzle is designed to give the same answer across different browsers. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring POWBOX to be updated. It's possible that POWBOX will stop working if it is not updated for a few years.
+- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with POWBOX's default configuration, bots can just guess one out of the 41 puzzles, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the client identity and IP for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
+- **Doesn't work in Tor Safest:** I originally wanted to make a proof of work that worked in Tor's Safest configuration, the gold standard for secure browsing. The configuration disables JavaScript, but what I didn't realize is it also disables SVG rendering. Oh well. On the bright side, Tor has its own no-JS cryptographic proof of work for onion services [built into the protocol](https://spec.torproject.org/hspow-spec/). Security conscious users might choose to not render SVGs anyway, so a more broadly compatible POW is still an avenue for future research.
 
 
 
