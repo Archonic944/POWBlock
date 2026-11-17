@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { deriveParams, candidateSvg, readoutFilter, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
+import { deriveParams, candidateSvg, challengeSvg, readoutFilter, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
 import { evaluateCandidate as evaluateJs, finalImage, compute, runStage, stageSizes, fieldPixels, OUTPUT_ORDERS, READOUT_PARTS, outputValues, readoutAlpha } from '../src/raster/model.js';
 import { nativeBinary, nativeColors } from '../src/raster/native.js';
 import { stageImage } from '../src/raster/stage-image.js';
@@ -33,6 +33,45 @@ function readoutSvg(p, colors) {
 }
 
 // No browser is needed for these structural and native-model checks.
+test('shared challenge SVG preserves nested candidates with unique local IDs and references', () => {
+  assert.equal(puzzles.raster.renderImage, challengeSvg, 'the server uses the same image renderer');
+  for (const size of [128, 320, 1088]) {
+    const p = deriveParams(SECRET, `shared-structure-${size}`, { size, candidates: 3 });
+    const svg = challengeSvg(p), ids = [...svg.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(new Set(ids).size, ids.length, 'IDs are unique across the shared document');
+    assert.match(svg, /<style>\.candidate\{display:none\}\.candidate:target\{display:inline\}<\/style>/);
+    // The boundary is the next candidate wrapper, not an inner filtered group's closing tag.
+    const groups = [...svg.matchAll(/<g class="candidate" id="(c\d+)">([\s\S]*?)<\/g>(?=<g class="candidate" |<\/svg>$)/g)];
+    assert.deepEqual(groups.map(m => m[1]), p.cands.map((_, i) => `c${i + 1}`));
+    groups.forEach(([, id, body], i) => {
+      const localIds = new Set([...body.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+      const refs = [...body.matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]);
+      assert.ok(localIds.size > 0 && refs.length > 0);
+      for (const name of localIds) assert.ok(name.startsWith(`${id}-`), `${name} belongs to ${id}`);
+      for (const ref of refs) assert.ok(localIds.has(ref), `${id}'s reference ${ref} resolves within its own candidate`);
+      const original = candidateSvg(p, p.cands[i]), root = original.match(/^<svg[^>]*>/)[0];
+      assert.ok(svg.startsWith(root), 'the image viewport and rendering attributes are unchanged');
+      const restored = body.replace(new RegExp(`id="${id}-`, 'g'), 'id="').replace(new RegExp(`url\\(#${id}-`, 'g'), 'url(#');
+      assert.equal(root + restored + '</svg>', original, `${id}: prefixing must preserve every nested filter, primitive and readout byte`);
+    });
+    const url = `/challenge/${p.nonce}/test.svg`, html = renderPage(p, { imageUrl: url });
+    assert.deepEqual([...html.matchAll(/--s:url\('([^']+)'\)/g)].map(m => m[1]), p.cands.map((_, i) => `${url}#c${i + 1}`));
+    const originals = p.cands.map(cand => candidateSvg(p, cand));
+    const singleFloats = /<r-f style="--single:url\('data:image\/svg\+xml,([^']+)'\)"><\/r-f>/g;
+    assert.deepEqual([...html.matchAll(singleFloats)].map(([, svg]) => decodeURIComponent(svg)), originals,
+      'each empty float owns exactly its original standalone SVG fallback');
+    assert.equal((html.match(/<r-f(?:\s|>)/g) ?? []).length, p.candidates);
+    assert.doesNotMatch(html.replace(singleFloats, ''), /--single\s*:/, 'fallback declarations belong only to the empty floats');
+    assert.match(html, /@supports \(-moz-appearance:none\)\{r-f\{shape-outside:var\(--single,var\(--s\)\)\}/,
+      'the standalone source is selected only inside the Firefox feature query');
+    const standalone = renderPage(p);
+    assert.deepEqual([...standalone.matchAll(/--s:url\('data:image\/svg\+xml,([^']+)'\)/g)].map(([, svg]) => decodeURIComponent(svg)), originals,
+      'standalone rendering keeps the original candidate sources');
+    assert.equal((standalone.match(/<r-f><\/r-f>/g) ?? []).length, p.candidates);
+    assert.doesNotMatch(standalone, /--single\s*:/, 'standalone rendering needs no duplicate fallback declaration');
+  }
+});
+
 test('stage dimensions reject fractional or oversized inputs', () => {
   assert.deepEqual(stageSizes(4160, 64), [4096, 1024, 256, 64, 16, 4]);
   for (const [size, frame] of [[128.5, 64.5], [128, 0], [16448, 64], [127, 64]]) assert.throws(() => stageSizes(size, frame));
@@ -173,18 +212,17 @@ test('one fixed line measures every possible slit position and fires the matchin
   await page.close();
 });
 
-test('full-size page readings and beacons agree with the model', async () => {
+test('full-size standalone page readings and beacons agree with the model', async () => {
   const page = await (await getBrowser()).newPage();
-  for (let i = 0; i < 2; i++) {
-    const p = deriveParams(SECRET, `m${i}`);
+  try {
+    const p = deriveParams(SECRET, 'm0');
     await page.setContent(renderPage(p));
     await page.waitForTimeout(1500);
     const got = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));
     const fired = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-x')].map(x => getComputedStyle(x).backgroundImage !== 'none')));
     p.cands.forEach((c, n) => { assert.deepEqual(got[n], evaluateCandidate(p, c).heights); assert.deepEqual(fired[n], beacons(p, n + 1)); });
     for (const n of p.planted) assert.ok(hits(p, n));
-  }
-  await page.close();
+  } finally { await page.close(); }
 });
 
 test('no beacon fires before the shape image loads', async () => {
@@ -208,6 +246,127 @@ async function startServer(opts = {}) {
   await new Promise(r => server.listen(0, r));
   return { server, events, base: `http://localhost:${server.address().port}` };
 }
+
+test('full-size shared HTTP image stays silent until loaded and recomputes in reverse DOM order', async () => {
+  const p = deriveParams(SECRET, 'm1');
+  const expected = p.cands.map((cand, i) => {
+    const heights = evaluateCandidate(p, cand).heights;
+    return { n: i + 1, heights, fired: heights.map((h, j) => h % p.period === p.offsets[i + 1][j]) };
+  });
+  const expectedBeacons = expected.flatMap(({ n, fired }) => fired.flatMap((hit, j) => hit ? [`/pow/${p.nonce}/${n}-${j}.gif`] : [])).sort();
+  assert.ok(expected.every(({ n, fired }) => p.planted.includes(n) || !fired.every(Boolean)), 'this fixture has no complete decoy match');
+  const { server, events, base } = await startServer({ pool: [poolEntry(p)], refreshDelaySec: 60 });
+  const imageRequests = [], beaconRequests = [];
+  server.on('request', req => {
+    if (req.url.startsWith('/challenge/')) imageRequests.push(req.url);
+    if (req.url.startsWith('/pow/')) beaconRequests.push(req.url);
+  });
+  let page, releaseImage;
+  try {
+    page = await (await getBrowser()).newPage({ javaScriptEnabled: false });
+    page.setDefaultTimeout(15_000);
+    const held = new Promise(resolve => { releaseImage = resolve; });
+    await page.route('**/challenge/**', async route => { await held; await route.continue(); });
+    const [request, response] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname.startsWith('/challenge/')),
+      page.goto(base + '/', { waitUntil: 'domcontentloaded' }),
+    ]);
+    assert.equal(response.status(), 200);
+    const imagePath = new URL(request.url()).pathname;
+    assert.match(imagePath, new RegExp(`^/challenge/${p.nonce}/[\\w-]+\\.svg$`));
+    assert.equal(await page.evaluate(() => CSS.supports('-moz-appearance', 'none')), false, 'Chromium must not select the Firefox fallback');
+    assert.deepEqual(await page.locator('r-f').evaluateAll(elements => elements.map(el => getComputedStyle(el).shapeOutside)),
+      expected.map(({ n }) => `url("${base}${imagePath}#c${n}")`));
+    const read = () => page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => ({
+      n: Number(k.querySelector('r-l').textContent),
+      heights: [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height),
+      fired: [...k.querySelectorAll('r-x')].map(x => getComputedStyle(x).backgroundImage !== 'none'),
+    })));
+    // Hold a real image request through layout and a short observation window, rather than disabling shape-outside.
+    await page.waitForTimeout(100);
+    const unloaded = await read();
+    assert.equal(unloaded.length, p.candidates);
+    for (const { heights, fired } of unloaded) {
+      assert.equal(heights.length, READOUT_PARTS);
+      assert.ok(heights.every(h => h > p.period), 'an unloaded square cannot look like a valid slit');
+      assert.deepEqual(fired, Array(READOUT_PARTS).fill(false));
+    }
+    assert.deepEqual(imageRequests, [], 'the SVG request is still held');
+    assert.deepEqual(beaconRequests, [], 'not even transient false-positive beacons may be sent');
+    assert.equal(events.filter(e => e[0] === 'claim' || e[0] === 'blocked-decoy').length, 0);
+
+    const loaded = Promise.all([imagePath, ...expectedBeacons].map(path => page.waitForResponse(res => new URL(res.url()).pathname === path)));
+    releaseImage();
+    const [imageResponse, ...beaconResponses] = await loaded;
+    assert.equal(imageResponse.status(), 200);
+    assert.match(imageResponse.headers()['content-type'], /^image\/svg\+xml/);
+    assert.ok(beaconResponses.every(res => res.status() === 200));
+    await page.waitForLoadState('load');
+    assert.deepEqual(await read(), expected, 'every candidate and every beacon matches the model after delayed loading');
+    assert.deepEqual([...new Set(beaconRequests)].sort(), expectedBeacons);
+    assert.deepEqual(imageRequests, [imagePath], 'all fragments share one HTTP SVG request');
+
+    // Unlike data URLs, HTTP sentinels make accidental use of the dormant fallback observable.
+    const singleRequests = [];
+    await page.route('**/unused-single/*.svg', route => { singleRequests.push(route.request().url()); return route.abort(); });
+    const thresholds = await page.evaluate(() => {
+      const pow = document.querySelector('.pow');
+      pow.append(...[...pow.children].reverse());
+      const floats = [...pow.querySelectorAll('r-f')];
+      floats.forEach((f, i) => {
+        f.style.setProperty('--single', `url("/unused-single/${i}.svg")`);
+        f.style.shapeImageThreshold = '0.49';
+      });
+      return floats.map(f => getComputedStyle(f).shapeImageThreshold);
+    });
+    assert.deepEqual(thresholds, Array(p.candidates).fill('0.49'));
+    assert.deepEqual(await read(), [...expected].reverse(), 'forced shape recomputation must not reuse another fragment\'s raster');
+    assert.deepEqual(await page.locator('r-f').evaluateAll(elements => elements.map(el => getComputedStyle(el).shapeOutside)),
+      [...expected].reverse().map(({ n }) => `url("${base}${imagePath}#c${n}")`), 'unused fallbacks do not change the computed shared sources');
+    await page.waitForTimeout(100);
+    assert.deepEqual(singleRequests, [], 'Chromium must not request the unused standalone fallbacks');
+    assert.deepEqual([...new Set(beaconRequests)].sort(), expectedBeacons, 'recomputation introduces no false-positive beacons');
+    assert.deepEqual(imageRequests, [imagePath], 'reordering and recomputation do not refetch the SVG');
+    assert.equal(events.filter(e => e[0] === 'issued').length, 1);
+    assert.equal(events.filter(e => e[0] === 'blocked-decoy').length, 0);
+  } finally {
+    releaseImage?.();
+    try { await page?.unrouteAll({ behavior: 'wait' }); await page?.close(); }
+    finally { server.close(); }
+  }
+});
+
+test('a complete decoy from the production shared HTTP image blocks the browser', async () => {
+  const config = { size: 128, candidates: 2 }, p = deriveParams(SECRET, 'shared-decoy', config);
+  const decoy = [1, 2].find(n => !p.planted.includes(n));
+  p.offsets[decoy] = evaluateCandidate(p, p.cands[decoy - 1]).heights.map(h => h % p.period);
+  assert.ok(hits(p, decoy), 'the unplanted candidate genuinely matches all four readouts');
+  const { server, events, base } = await startServer({ config, pool: [poolEntry(p)], refreshDelaySec: 60, continueGraceMs: 10 });
+  let page;
+  try {
+    page = await (await getBrowser()).newPage({ javaScriptEnabled: false });
+    page.setDefaultTimeout(10_000);
+    const images = [];
+    page.on('response', res => { if (new URL(res.url()).pathname.startsWith('/challenge/')) images.push(res); });
+    await Promise.all([
+      page.goto(base + '/'),
+      ...Array.from({ length: READOUT_PARTS }, (_, j) => page.waitForResponse(res => new URL(res.url()).pathname === `/pow/${p.nonce}/${decoy}-${j}.gif`)),
+    ]);
+    assert.equal(images.length, 1, 'the browser loaded the production shared image, not standalone data URLs');
+    assert.equal(images[0].status(), 200);
+    assert.match(images[0].headers()['content-type'], /^image\/svg\+xml/);
+    assert.deepEqual(await page.locator('r-p').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().height)),
+      p.cands.flatMap(cand => evaluateCandidate(p, cand).heights));
+    assert.deepEqual(events.filter(e => e[0] === 'blocked-decoy').map(e => e.slice(1, 3)), [[p.nonce, decoy]]);
+    const denied = await page.goto(`${base}/continue?c=${p.nonce}`);
+    assert.equal(denied.status(), 403, 'real CSS-generated decoy beacons prevent a pass');
+    assert.equal(await page.title(), 'Access blocked');
+    assert.equal(events.filter(e => e[0] === 'passed').length, 0);
+    assert.equal(events.filter(e => e[0] === 'issued').length, 1);
+  } finally {
+    try { await page?.close(); } finally { server.close(); }
+  }
+});
 
 for (const dpr of [1, 2, 1.25]) test(`noscript client passes the raster challenge at device pixel ratio ${dpr}`, async () => {
   const config = { candidates: 12, plantedCount: 2 };

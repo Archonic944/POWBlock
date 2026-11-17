@@ -5,7 +5,7 @@
   "description": "No-JavaScript proof of work with shrinking SVG displacement rounds and a CSS shape readout",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/raster.test.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
     "validate": "node test/raster-validate.js 10",
     "serve": "node src/server.js"
   },

@@ -224,13 +224,29 @@ export function candidateSvg(p, cand, { stages = Infinity } = {}) {
     filters.join('') + `</defs>${body}</svg>`;
 }
 
-export function renderCandidate(p, n, beaconPrefix, show = true, debugPrefix = null) {
-  const svg = svgDataUrl(candidateSvg(p, p.cands[n - 1]));
+// WebKit shares a cached HTTP SVG across fragments. Switching :target destroys
+// the previous candidate's filter buffers while each float retains its raster shape.
+export function challengeSvg(p) {
+  const candidates = p.cands.map((cand, i) => {
+    const id = `c${i + 1}`;
+    const body = candidateSvg(p, cand).replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
+      .replace(/id="([^"]+)"/g, (_, name) => `id="${id}-${name}"`)
+      .replace(/url\(#([^)]+)\)/g, (_, name) => `url(#${id}-${name})`);
+    return `<g class="candidate" id="${id}">${body}</g>`;
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${p.size}" height="${p.size}" viewBox="0 0 ${p.size} ${p.size}" shape-rendering="crispEdges">` +
+    `<style>.candidate{display:none}.candidate:target{display:inline}</style>${candidates}</svg>`;
+}
+
+export function renderCandidate(p, n, beaconPrefix, show = true, debugPrefix = null, imageUrl = null) {
+  const svg = imageUrl ? `${imageUrl}#c${n}` : svgDataUrl(candidateSvg(p, p.cands[n - 1]));
+  // Gecko parses a separate SVG document per fragment; give it just this candidate.
+  const single = imageUrl ? ` style="--single:url('${svgDataUrl(candidateSvg(p, p.cands[n - 1]))}')"` : '';
   const sections = Array.from({ length: READOUT_PARTS }, (_, j) => {
     const bits = debugPrefix ? Array.from({ length: Math.ceil(Math.log2(p.period + 1)) }, (_, k) => `<r-y class="k${k}" style="--y:url(${debugPrefix}${n}-${j}-${k}.gif)"></r-y>`).join('') : '';
     return `<r-w><r-p><i></i><br><r-c style="container-name:q${p.offsets[n][j]}${debugPrefix ? ` d${j}` : ''}"><r-x style="--b:url(${beaconPrefix}${n}-${j}.gif)"></r-x>${bits}</r-c></r-p></r-w>`;
   }).join('');
-  return `<r-k style="--s:url('${svg}')">${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f></r-f>${sections}</r-q></r-k>`;
+  return `<r-k style="--s:url('${svg}')">${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f${single}></r-f>${sections}</r-q></r-k>`;
 }
 
 // Firefox samples shape images at device pixels. Its ratios are 60/n; zoom by n/60
@@ -264,7 +280,7 @@ function debugCss(p, prefix) {
   }
   return css;
 }
-export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null } = {}) {
+export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null, imageUrl = null } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
   const W = p.size + 1;
@@ -282,7 +298,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     // Before the SVG loads the float is a full square. All four lines land below it,
     // so their heights exceed period; none can match a beacon rule.
     ...beaconCss(p, 'r-x{background-image:var(--b)}'),
-    `@supports (-moz-appearance:none){${firefoxZoomRules()}}`,
+    `@supports (-moz-appearance:none){r-f{shape-outside:var(--single,var(--s))}${firefoxZoomRules()}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
     ...(debugPrefix ? debugCss(p, debugPrefix) : []),
     ...(show ? [
@@ -301,6 +317,6 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `<p><a href="${continueUrl ?? (refresh ? refresh.url : '#')}">Continue</a></p>` +
     (debugPrefix ? `<p>Debug mode: this page does not refresh. The server prints a report a few seconds after the last request; then click Continue.</p><r-z></r-z>` : '') +
     (show ? '<p>Each tile is one candidate. Four blue lines pass through gaps in its computed shape. A green square marks a matching answer.</p>' : '') +
-    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix)).join('')}</div></body></html>`;
+    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;
 }
-export const puzzle = { deriveParams, restoreParams, renderPage, hits, beacons, readings, parts: () => READOUT_PARTS };
+export const puzzle = { deriveParams, restoreParams, renderPage, renderImage: challengeSvg, hits, beacons, readings, parts: () => READOUT_PARTS };

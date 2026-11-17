@@ -30,7 +30,7 @@ export function createPowServer({
   challengeTtlMs = 120_000,
   passTtlMs = 3_600_000,
   blockTtlMs = passTtlMs,
-  refreshDelaySec = 1,
+  refreshDelaySec = 0,
   continueGraceMs = 500,
   log = () => {},
 } = {}) {
@@ -96,9 +96,12 @@ export function createPowServer({
       debug: debug ? { bits: new Map(), dpr: null, beacons: [], ua: req.headers['user-agent'] ?? '', timer: null } : null,
     });
     const continueUrl = `/continue?c=${nonce}`;
-    const html = puzzle.renderPage(params, debug
+    const options = debug
       ? { continueUrl, show: true, debugPrefix: `/dbg/${nonce}/` }
-      : { refresh: { delay: refreshDelaySec, url: continueUrl }, show });
+      : { refresh: { delay: refreshDelaySec, url: continueUrl }, show };
+    // Shape image requests can omit cookies, so authorize only this asset with a bearer URL.
+    if (puzzle.renderImage) options.imageUrl = `/challenge/${nonce}/${sign(`image:${nonce}:${client}`)}.svg`;
+    const html = puzzle.renderPage(params, options);
     log('issued', nonce, debug ? '(debug page)' : '');
     send(req, res, 200, {
       'content-type': 'text/html; charset=utf-8',
@@ -207,6 +210,20 @@ export function createPowServer({
     const url = new URL(req.url, 'http://local');
     const cookies = parseCookies(req.headers.cookie);
     if (blockExpiry(req, cookies) > Date.now()) return sendBlocked(req, res);
+    const image = url.pathname.match(/^\/challenge\/([\w-]+)\/([\w-]+)\.svg$/);
+    if (image) {
+      const nonce = image[1], c = challenges.get(nonce);
+      if (!puzzle.renderImage || !c || c.consumed || c.locked || Date.now() >= c.expires) {
+        return send(req, res, 404, {}, null);
+      }
+      const got = Buffer.from(image[2]), want = Buffer.from(sign(`image:${nonce}:${c.client}`));
+      if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(req, res, 404, {}, null);
+      // Firefox keeps separate image entries per fragment; let its HTTP cache reuse the bytes.
+      // This caches only the public puzzle image, never a proof or verification response.
+      const maxAge = Math.max(0, Math.ceil((c.expires - Date.now()) / 1000));
+      return send(req, res, 200, { 'content-type': 'image/svg+xml; charset=utf-8',
+        'cache-control': `private, max-age=${maxAge}, must-revalidate`, vary: 'Accept-Encoding' }, Buffer.from(puzzle.renderImage(c.params)));
+    }
     const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)(?:-(\d+))?\.gif$/);
     if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), beacon[3] === undefined ? 0 : Number(beacon[3]), cookies);
     const dbg = url.pathname.match(/^\/dbg\/([\w-]+)\/([\w-]+)\.gif$/);
