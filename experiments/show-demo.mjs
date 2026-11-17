@@ -13,6 +13,6 @@ const time = async (show) => {
 console.log('hidden ms', (await time(false)).toFixed(0), 'show ms', (await time(true)).toFixed(0));
 // Screenshot with green boxes: use data beacons so they load.
 await page.setContent(renderPage(p, { beaconPrefix: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=#', show: true }));
-await page.screenshot({ path: '/tmp/claude-0/-home-user-csspow/5d0bab05-461f-5de0-be2a-e80ef49b3923/scratchpad/show.png' });
+await page.screenshot({ path: '/tmp/claude-0/-home-user-powblock/5d0bab05-461f-5de0-be2a-e80ef49b3923/scratchpad/show.png' });
 console.log('planted', p.planted, 'expected beacons', p.planted.map(n => beacons(p, n)));
 await browser.close();

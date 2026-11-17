@@ -1,6 +1,6 @@
 // Rank public target tuples using answer frequencies, then verify candidates in that order.
 // This experiment does not send beacons or change the challenge server.
-// Usage: node experiments/target-likelihood.mjs [train=10000] [validation=3000] [test=5000] [output=/tmp/csspow-target-likelihood]
+// Usage: node experiments/target-likelihood.mjs [train=10000] [validation=3000] [test=5000] [output=/tmp/powblock-target-likelihood]
 // Samples are cached by output prefix and split. Use a new prefix after changing the computation.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -98,7 +98,7 @@ export function solveByLikelihood(p,model) {
 }
 
 async function main() {
-  const [train=10000,validation=3000,test=5000]=process.argv.slice(2,5).map(Number),out=process.argv[5]??'/tmp/csspow-target-likelihood';
+  const [train=10000,validation=3000,test=5000]=process.argv.slice(2,5).map(Number),out=process.argv[5]??'/tmp/powblock-target-likelihood';
   if(![train,validation,test].every(n=>Number.isSafeInteger(n)&&n>0))throw Error('sample counts must be positive integers');
   if(!nativeBinary())throw Error('a native compiler is required');
   const p={...DEFAULTS,matrix:MATRIX},samples={};let elapsed=performance.now();

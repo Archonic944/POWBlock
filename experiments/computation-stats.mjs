@@ -11,7 +11,7 @@ const numbers = args.filter(arg => arg !== '--pairs'), count = Number(numbers[0]
 if (numbers.length > 1 || !Number.isSafeInteger(count) || count < 1) throw new Error('usage: node experiments/computation-stats.mjs [positive count] [--pairs]');
 if (!nativeBinary()) throw new Error('this experiment requires a C compiler for the native evaluator');
 
-const p = { ...DEFAULTS, matrix: MATRIX }, seed = 'csspow-computation-stats-v1';
+const p = { ...DEFAULTS, matrix: MATRIX }, seed = 'powblock-computation-stats-v1';
 let counter = 0, bytes = Buffer.alloc(0);
 function next(max) {
   if (bytes.length < 4) bytes = crypto.createHmac('sha256', seed).update(`candidate:${counter++}`).digest();

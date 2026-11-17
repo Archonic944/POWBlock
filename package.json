@@ -1,5 +1,5 @@
 {
-  "name": "csspow",
+  "name": "powblock",
   "version": "0.1.0",
   "private": true,
   "description": "No-JavaScript proof of work with shrinking SVG displacement rounds and a CSS shape readout",

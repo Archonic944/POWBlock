@@ -1,4 +1,4 @@
-# POWBOX
+# POWBLOCK
 
 A browser proof of work (POW) through SVG filter math! **No JavaScript is required for the client.** Passes automatically on Firefox (126+), Chromium (105+), and WebKit (16+), with no interaction from the user required.
 
@@ -79,7 +79,7 @@ If all four images have been requested, the client has officially claimed that p
 
 Let's say your no-JS-friendly site is getting hit with some sort of DDoS attack. There's tens of thousands of requests coming at you every second.
 
-Luckily, you have POWBOX in place. These bots would have to spend a ton of time solving SVG puzzles, reducing their throughput, and reducing how many other attacks they can juggle at once. Unless *they don't do the puzzles, and report false answers instead.*
+Luckily, you have powblock in place. These bots would have to spend a ton of time solving SVG puzzles, reducing their throughput, and reducing how many other attacks they can juggle at once. Unless *they don't do the puzzles, and report false answers instead.*
 
 And because you need to check if the answer is correct, *YOU* have to do the puzzle.
 
@@ -109,7 +109,7 @@ Under that model, there is a 0.0012% chance that **each** puzzle hits by chance.
 ## Disadvantages over a traditional proof of work
 
 
-- **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. The puzzle is designed to give the same answer across different browsers. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring POWBOX to be updated. It's possible that POWBOX will stop working if it is not updated for a few years.
-- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with POWBOX's default configuration, bots can just declare one out of the 41 puzzles as the hit, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the client identity and IP for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
+- **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. The puzzle is designed to give the same answer across different browsers. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring powblock to be updated. It's possible that powblock will stop working if it is not updated for a few years.
+- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with powblock's default configuration, bots can just declare one out of the 41 puzzles as the hit, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the client identity and IP for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
 - **Doesn't work in Tor Safest:** I originally wanted to make a proof of work that worked in Tor's Safest configuration, the gold standard for secure browsing. The configuration disables JavaScript, but what I didn't realize is it also disables SVG rendering. Oh well. On the bright side, Tor has its own no-JS cryptographic proof of work for onion services [built into the protocol](https://spec.torproject.org/hspow-spec/). Security conscious users might choose to not render SVGs anyway, so a more broadly compatible POW is still an avenue for future research.
 - 
