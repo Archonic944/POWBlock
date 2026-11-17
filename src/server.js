@@ -228,6 +228,11 @@ export function createPowServer({
     if (beacon) return void handleBeacon(req, res, beacon[1], Number(beacon[2]), beacon[3] === undefined ? 0 : Number(beacon[3]), cookies);
     const dbg = url.pathname.match(/^\/dbg\/([\w-]+)\/([\w-]+)\.gif$/);
     if (dbg) return handleDebug(req, res, dbg[1], dbg[2]);
+    if (url.pathname === '/reset') {
+      completed.delete(cookies.pow_result);
+      return send(req, res, 303, { location: '/', 'set-cookie':
+        ['pow_pass', 'pow_result', 'pow_c'].map(name => `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`) });
+    }
     if (url.pathname === '/continue') return void handleContinue(req, res, url.searchParams.get('c'), cookies);
     if (url.pathname === '/favicon.ico') return send(req, res, 404, {}, null);
     const stage = url.pathname.match(/^\/result\/(\d+)\/stage\/(\d+)\.png$/);
@@ -247,7 +252,7 @@ export function createPowServer({
       return send(req, res, 200, { 'content-type': 'text/html; charset=utf-8' }, result.html);
     }
     send(req, res, 200, { 'content-type': 'text/html; charset=utf-8' },
-      Buffer.from('<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p>'));
+      Buffer.from('<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p><p><a href="/reset">Reset my session</a></p>'));
   });
   server.on('close', () => clearInterval(sweeper));
   return server;

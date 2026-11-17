@@ -314,7 +314,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +
     `<title>${title}</title><style>\n${css}\n</style></head><body><h1>${title}</h1>` +
     `<p>This page does a short amount of rendering work in your browser. It needs no JavaScript and continues automatically.</p>` +
-    `<p><a href="${continueUrl ?? (refresh ? refresh.url : '#')}">Continue</a></p>` +
+    (debugPrefix ? `<p><a href="${continueUrl ?? '#'}">Continue</a></p>` : '') +
     (debugPrefix ? `<p>Debug mode: this page does not refresh. The server prints a report a few seconds after the last request; then click Continue.</p><r-z></r-z>` : '') +
     (show ? '<p>Each tile is one candidate. Four blue lines pass through gaps in its computed shape. A green square marks a matching answer.</p>' : '') +
     `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;

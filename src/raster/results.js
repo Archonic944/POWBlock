@@ -92,6 +92,7 @@ ${outcome}
   }
   
   </style></head><body><main><h1>You passed the CSS proof of work.</h1>
+<p><a href="/reset">Reset my session</a></p>
 <p class="puzzle-id">Puzzle nonce <code>${escapeHtml(p.nonce)}</code></p>
 <p class="intro">Click any candidate for more information.</p><div class="candidates">${cards}</div></main></body></html>`;
 }

@@ -434,6 +434,32 @@ const beacon = (base, nonce, n, j, cookie) => fetch(`${base}/pow/${nonce}/${n}-$
 const cont = (base, nonce, cookie) => fetch(`${base}/continue?c=${nonce}`, { headers: { cookie }, redirect: 'manual' });
 const passed = res => /pow_pass=\d+\./.test(res.headers.get('set-cookie') ?? '');
 
+test('resetting a passed session returns to a fresh proof of work', async () => {
+  const config = { size: 128, candidates: 2 };
+  const { server, base } = await startServer({ config, continueGraceMs: 0 });
+  try {
+    const a = await fetchChallenge(base, { config });
+    for (const n of a.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, a.nonce, n, j, a.cookie);
+    const success = await cont(base, a.nonce, a.cookie);
+    assert.ok(passed(success));
+    const session = a.cookie + '; ' + success.headers.getSetCookie().map(v => v.split(';')[0]).join('; ');
+    const result = await fetch(base + '/', { headers: { cookie: session } });
+    assert.match(await result.text(), /href="\/reset">Reset my session<\/a>/);
+    const reset = await fetch(base + '/reset', { headers: { cookie: session }, redirect: 'manual' });
+    assert.equal(reset.status, 303);
+    assert.equal(reset.headers.get('location'), '/');
+    for (const name of ['pow_pass', 'pow_result', 'pow_c']) {
+      assert.ok(reset.headers.getSetCookie().some(v => v.startsWith(`${name}=;`) && v.includes('Max-Age=0')));
+    }
+    const client = a.cookie.split('; ').find(v => v.startsWith('pow_client='));
+    const fresh = await fetch(base + '/', { headers: { cookie: client } });
+    const html = await fresh.text();
+    assert.match(html, /Checking your browser/);
+    assert.doesNotMatch(html, />Continue<\/a>/);
+    assert.doesNotMatch(fresh.headers.get('set-cookie'), new RegExp(`pow_c=${a.nonce};`));
+  } finally { server.close(); }
+});
+
 test('DevTools discovery and unknown paths do not replace the active challenge', async () => {
   const { server, events, base } = await startServer();
   try {
@@ -503,7 +529,7 @@ for (const order of ['decoy-first', 'required-first', 'during-continue', 'after-
       } else await report(decoy);
     }
     assert.equal((await cont(base, a.nonce, session)).status, 403);
-    for (const path of ['/', '/?debug', '/result/1/stage/0.png']) {
+    for (const path of ['/', '/?debug', '/reset', '/result/1/stage/0.png']) {
       const res = await fetch(base + path, { headers: { cookie: session }, redirect: 'manual' });
       assert.equal(res.status, 403, 'the blocked session cannot retry or use a prior pass');
       await res.arrayBuffer();
