@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { puzzle as rasterPuzzle } from './raster/puzzle.js';
 import { renderResults } from './raster/results.js';
 import { stageImage } from './raster/stage-image.js';
@@ -250,16 +251,25 @@ export function createPowServer({
 
 // POW_SECRET (hex) keeps the secret across restarts; POW_POOL names a pool file from
 // tools/generate-pool.mjs made with that secret.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const fs = await import('node:fs');
-  const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
+function configuredServer() {
   const secret = process.env.POW_SECRET ? Buffer.from(process.env.POW_SECRET, 'hex') : undefined;
   if (process.env.POW_POOL && !secret) throw new Error('POW_POOL needs the POW_SECRET it was generated with');
   const pool = process.env.POW_POOL
-    ? fs.readFileSync(process.env.POW_POOL, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    ? readFileSync(process.env.POW_POOL, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
     : null;
-  const server = createPowServer({ secret, pool, log: (...a) => console.log(new Date().toISOString(), ...a) });
-  server.listen(port, () => console.log(`CSS proof of work server on http://localhost:${port}${pool ? ` with ${pool.length} pooled puzzles` : ''}`));
+  return createPowServer({ secret, pool, log: (...a) => console.log(new Date().toISOString(), ...a) });
+}
+
+let functionServer;
+export default function handler(req, res) {
+  functionServer ??= configuredServer();
+  functionServer.emit('request', req, res);
+}
+
+if (!process.env.VERCEL && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
+  const server = configuredServer();
+  server.listen(port, () => console.log(`CSS proof of work server on http://localhost:${port}`));
   const shutdown = () => { server.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
