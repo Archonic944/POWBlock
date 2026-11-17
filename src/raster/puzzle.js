@@ -316,7 +316,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
     `<p>This page does a short amount of rendering work in your browser. It needs no JavaScript and continues automatically.</p>` +
     (debugPrefix ? `<p><a href="${continueUrl ?? '#'}">Continue</a></p>` : '') +
     (debugPrefix ? `<p>Debug mode: this page does not refresh. The server prints a report a few seconds after the last request; then click Continue.</p><r-z></r-z>` : '') +
-    (show ? '<p>Each tile is one candidate. Four blue lines pass through gaps in its computed shape. A green square marks a matching answer.</p>' : '') +
+    (show ? '<p>Each tile is one puzzle; a very complicated SVG. Four blue lines pass through gaps in its computed shape. If those lines pass through at certain positions, a background image is fetched through a CSS style rule, and the server knows if you have actually rendered the SVG.</p>' : '') +
     `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;
 }
 export const puzzle = { deriveParams, restoreParams, renderPage, renderImage: challengeSvg, hits, beacons, readings, parts: () => READOUT_PARTS };
