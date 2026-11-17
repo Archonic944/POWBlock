@@ -1,6 +1,3 @@
-// Candidate chain: rounds of one displacement (field = SourceGraphic) followed by
-// integer color matrices with clamping. Times the shape raster at 512x512 and dumps the
-// filter output at 64x64 through a canvas for model validation.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 const svgData = s => 'data:image/svg+xml;base64,' + Buffer.from(s).toString('base64');
@@ -8,7 +5,6 @@ const K = Number(process.env.K ?? 1);  // color matrices per round
 function matrices(seed) {
   let x = seed >>> 0; const r = () => (x = (x * 1664525 + 1013904223) >>> 0, x >>> 0);
   return Array.from({ length: 64 }, () => {
-    // integer entries -3..3 for the 3x3 color block, bias n/255, alpha row fixed
     const m = []; for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) m.push(r() % 7 - 3); m.push(0); m.push(((r() % 101) - 50) / 255); }
     m.push(0, 0, 0, 1, 0); return m;
   });
@@ -36,7 +32,6 @@ for (const S of [512, 1024, 2048]) for (const rounds of [4, 8]) {
     return { ms: Math.min(...t), h: h.join('/') }; }, S);
   console.log(`${String(S).padEnd(7)}${String(rounds).padEnd(8)}${r.ms.toFixed(1).padStart(7)}${(1e6 * r.ms / (S * S * rounds)).toFixed(1).padStart(13)}   ${r.h}`);
 }
-// Pixel dump at 64x64, 2 rounds, for the model: also dump the unfiltered source.
 const small = 64;
 const dump = await page.evaluate(async ({ filtered, source }) => {
   const read = async (src) => { const img = new Image(); img.src = src; await img.decode(); const c = document.createElement('canvas'); c.width = c.height = 64; const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, 64, 64).data]; };

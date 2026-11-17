@@ -1,6 +1,3 @@
-// Spread of a design's outputs over many candidates: paragraph heights and
-// how evenly heights fall into the readout residues. A design whose values collapse
-// shows few distinct heights and a lopsided residue histogram.
 // Usage: node experiments/design-stats.mjs [candidates]
 import { deriveParams, evaluateCandidate } from '../src/raster/puzzle.js';
 const N = Number(process.argv[2] ?? 120);

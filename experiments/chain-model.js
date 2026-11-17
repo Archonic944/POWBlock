@@ -1,5 +1,3 @@
-// Pixel-exact model of the displacement + integer color matrix chain, checked against
-// the 64x64 output Chromium produced (experiments/shape-chain.js).
 import fs from 'node:fs';
 const d = JSON.parse(fs.readFileSync(new URL('./fonts/out/chain-dump.json', import.meta.url), 'utf8'));
 const S = d.size, K = d.K;
@@ -29,7 +27,7 @@ export function runChain(src, S, rounds, matrices, tables = null, field = null, 
     if (blend) for (let i = 0; i < S * S * 4; i += 4) { for (let c = 0; c < 3; c++) cur[i + c] = Math.abs(cur[i + c] - src[i + c]); cur[i + 3] = 255; }
     for (let k = 0; k < K; k++) {
       const m = matrices[n++];
-      const revive = m[19] === 1;  // alpha row (0 0 0 0 1)
+      const revive = m[19] === 1;
       for (let i = 0; i < S * S * 4; i += 4) {
         if (cur[i + 3] === 0) { if (!revive) continue; cur[i + 3] = 255; }
         const r0 = cur[i], g0 = cur[i + 1], b0 = cur[i + 2];

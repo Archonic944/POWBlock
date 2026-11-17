@@ -1,5 +1,3 @@
-// Runs the native evaluator (eval.c) when a C compiler is available; otherwise the
-// JavaScript model is used. The binary is built once into the OS temp directory.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,8 +22,6 @@ export function nativeBinary() {
   return binary || null;
 }
 
-// The evaluator's input for a batch of candidates (see eval.c): the shared parameters,
-// then one job per candidate.
 export function nativeInput(p, cands) {
   const ints = [p.size, p.frame, p.period], m = p.matrix;
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ints.push(Math.round(m[i * 5 + j] * 2));
@@ -39,8 +35,6 @@ export function nativeInput(p, cands) {
   return ints.join(' ') + '\n';
 }
 
-// One process evaluates a whole batch of candidates. Returns each candidate's four readout
-// heights, or null without a compiler.
 function nativeResults(p, cands, colors = false) {
   const bin = nativeBinary(); if (!bin) return null;
   if (!cands.length) return [];

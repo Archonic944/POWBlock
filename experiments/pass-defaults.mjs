@@ -1,4 +1,3 @@
-// Time for a noscript Chromium to pass a challenge from the server at its defaults.
 import { chromium } from 'playwright';
 import { createPowServer } from '../src/server.js';
 const server = createPowServer({ log: () => {} });

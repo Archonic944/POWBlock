@@ -1,5 +1,3 @@
-# Reads a screenshot of displace-oracle.html: for each scale, the offset the engine used
-# as a function of the map value, compared with Chromium's rule 2C - 255 scaled.
 import sys, json
 import numpy as np
 from PIL import Image

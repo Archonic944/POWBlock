@@ -1,4 +1,3 @@
-// Cost of each SVG filter stage type when Chromium rasterizes a shape-outside image.
 // The chain must be rooted in SourceGraphic: a chain rooted in a generated source
 // such as feTurbulence is cached across rasters and costs nothing after the first.
 import { chromium } from 'playwright';
@@ -20,7 +19,6 @@ const stage = {
 };
 const browser = await chromium.launch(); const page = await browser.newPage();
 async function time(chainBody) {
-  // The source is a drawn rect filled with a noisy pattern, so the chain depends on SourceGraphic.
   const data = svgData(`<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}"><defs><pattern id="pt" width="7" height="5" patternUnits="userSpaceOnUse"><rect width="3" height="2" fill="#f0a030"/><rect x="3" y="2" width="4" height="3" fill="#3070f0"/><rect x="1" y="3" width="2" height="2" fill="#30f070"/></pattern><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${chainBody}</filter></defs><rect width="${S}" height="${S}" fill="url(#pt)" filter="url(#f)"/></svg>`);
   await page.setContent(`<!doctype html><style>#f{float:left;width:${S}px;height:${S}px;shape-outside:url("${data}");shape-image-threshold:0.5}#p{width:${S + 64}px;line-height:1px;font-size:1px}#p>i{display:inline-block;width:2px;height:1px}</style><div id=p><div id=f></div>${'<i></i> '.repeat(3000)}</div>`);
   await page.waitForTimeout(400);

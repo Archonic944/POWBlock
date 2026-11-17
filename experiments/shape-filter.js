@@ -1,10 +1,7 @@
-// Does shape-outside rasterize an SVG image with filters at the float's size, and what
-// does each filter stage cost? Chains integer-friendly stages: displacement map,
-// 3x3 convolution with an integer kernel, discrete component transfer, morphology.
 import { chromium } from 'playwright';
 import zlib from 'node:zlib';
 
-function png(w, h, seed) {  // random RGBA noise PNG, deterministic
+function png(w, h, seed) {
   let x = seed >>> 0;
   const rows = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y++) { rows[y * (w * 4 + 1)] = 0; for (let i = 0; i < w * 4; i++) { x = (x * 1664525 + 1013904223) >>> 0; rows[y * (w * 4 + 1) + 1 + i] = x >>> 24; } }
@@ -45,7 +42,7 @@ for (const size of [128, 256, 512]) for (const stages of [0, 4, 8, 16]) {
       await new Promise(r => setTimeout(r, 300));
       const t = [], h = [];
       for (let i = 0; i < 3; i++) {
-        f.style.height = (size + i) + 'px'; f.style.width = (size + i) + 'px';   // a new size: fresh raster
+        f.style.height = (size + i) + 'px'; f.style.width = (size + i) + 'px';
         const t0 = performance.now(); h.push(p.getBoundingClientRect().height); t.push(performance.now() - t0);
       }
       return { ms: t[0], h: h[0] };

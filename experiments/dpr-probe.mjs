@@ -1,4 +1,3 @@
-// Does the shape-outside raster depend on device scale factor or page zoom?
 import { chromium } from 'playwright';
 import { deriveParams, renderPage, beacons } from '../src/raster/puzzle.js';
 const p = deriveParams('demo-secret', 'nonce-dpr');

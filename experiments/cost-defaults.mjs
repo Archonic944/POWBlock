@@ -1,4 +1,3 @@
-// Server cost to derive a puzzle at the defaults, and Chromium's time to render it.
 import { chromium } from 'playwright';
 import { deriveParams, renderPage } from '../src/raster/puzzle.js';
 deriveParams('cost', 'warm');  // seeds the decoy pool and builds the native evaluator

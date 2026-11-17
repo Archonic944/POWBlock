@@ -1,4 +1,3 @@
-// Compare the shape's per-row right edge across device scale factors, using the show-mode trace.
 import { chromium } from 'playwright';
 import { deriveParams, renderPage } from '../src/raster/puzzle.js';
 const p = deriveParams('demo-secret', 'nonce-dpr');

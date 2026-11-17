@@ -1,5 +1,3 @@
-// Collects real paragraph heights for many candidates (one native batch per puzzle's
-// worth of candidates) and writes them as JSON, for studying the readout distribution.
 // Usage: node experiments/height-sample.mjs <count> <out.json>
 import fs from 'node:fs';
 import { deriveParams, candidateSpec, evaluateBatch } from '../src/raster/puzzle.js';

@@ -1,4 +1,3 @@
-// Exercise every byte in each RGB channel through the production SVG readout.
 // Usage: node experiments/readout-probe.mjs [chromium|webkit|ff:<path> ...]
 import assert from 'node:assert/strict';
 import { launch } from './engines.mjs';

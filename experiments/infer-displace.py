@@ -1,5 +1,3 @@
-# Infer an engine's displacement offsets: for each pixel of its first displacement
-# stage, find which source offset reproduces its RGB, and tabulate against the map value.
 # Usage: python3 infer-displace.py <outdir> <png>
 import sys, json
 import numpy as np

@@ -35,7 +35,6 @@ for (const dpr of dprs.length ? dprs.map(Number) : [1]) {
   await page.close();
   await browser.close();
 
-  // The noscript flow against a live server.
   const events = [];
   // The noscript flow uses the default puzzle, so its size and timing match production.
   const server = createPowServer({ puzzle: puzzles.raster, secret: SECRET, log: (...a) => events.push([...a, Date.now()]) });

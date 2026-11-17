@@ -14,14 +14,12 @@ const page = await browser.newPage();
 let allOk = true;
 for (let i = 0; i < count; i++) {
   const p = deriveParams('validate', `r${i}`);
-  // 1. Pixel exactness of the shape at 128x128 through a canvas.
   const T = 128, small = deriveParams('validate', `r${i}`, { size: T, candidates: 1 });
   const cand = small.cands[0];
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 200)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg(small, cand)).toString('base64'), T });
   const { alpha } = finalImage(small, cand);
   let exact = 0; for (let k = 0; k < T * T; k++) if (got[k * 4 + 3] === alpha[k]) exact++;
-  // 2. The four line positions for every candidate on the real page, versus the model.
   await page.setContent(renderPage(p));
   await page.waitForTimeout(1500);
   const blink = await page.evaluate(() => [...document.querySelectorAll('r-k')].map(k => [...k.querySelectorAll('r-p')].map(q => q.getBoundingClientRect().height)));

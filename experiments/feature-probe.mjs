@@ -1,6 +1,3 @@
-// Which CSS features the readout relies on does this engine support? Each probe sets a
-// registered length on a child of a size container and checks the computed result, or
-// checks whether a container query matched.
 // Usage: node experiments/feature-probe.mjs <engine>
 import { launch } from './engines.mjs';
 const probes = {

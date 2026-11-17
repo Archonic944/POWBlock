@@ -1,5 +1,3 @@
-// End-to-end check: the server's model predicts the row at which a fixed-width line
-// lands beside the float, and Blink is asked where it actually put the line.
 import { chromium } from 'playwright';
 import { runChain } from './chain-model.js';
 import zlib from 'node:zlib';
@@ -15,15 +13,12 @@ const S = Number(process.env.S ?? 512), ROUNDS = Number(process.env.ROUNDS ?? 8)
 function lcg(seed) { let x = seed >>> 0; return () => (x = (x * 1664525 + 1013904223) >>> 0); }
 function candidate(seed) {
   const r = lcg(seed);
-  // Color pattern: only the blue channel carries color; period 41x29.
   const rects = Array.from({ length: 14 }, () => ({ x: r() % 41, y: r() % 29, w: 2 + r() % 6, h: 2 + r() % 5, c: [0, 0, r() % 256] }));
   const bg = [0, 0, r() % 256];
   const matrices = Array.from({ length: ROUNDS * K }, () => { const m = []; for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) m.push(r() % 7 - 3); m.push(0); m.push(((r() % 101) - 50) / 255); } m.push(0, 0, 0, 0, 1); return m; });
   const tables = Array.from({ length: ROUNDS }, () => [0, 1, 2].map(() => Array.from({ length: 64 }, () => r() % 256)));
   // Displacement field: a second vector pattern with period 37x31, coprime to the color
-  // pattern's 41x29, so the chain is not periodic within the raster. Its R and G stay in
-  // [96, 160) so offsets stay within about 64 px. It is rendered by feImage from an
-  // element id, which needs no subresource and rasterizes synchronously.
+  // pattern's 41x29, so the chain is not periodic within the raster.
   // Field pattern: red and green carry the displacement, period 37x31. The two patterns
   // are drawn as two rects composited with plus-lighter, so SourceGraphic holds both and
   // the chain can read the field from SourceGraphic without any feImage.
@@ -62,7 +57,6 @@ function patternPixels(pat, size) {
   }
   return out;
 }
-// The composited source: red and green from the field pattern, blue from the color pattern.
 function sourcePixels(c, size = S) {
   const a = patternPixels(c.fieldPat, size), b = patternPixels(c.pat, size);
   for (let i = 0; i < a.length; i += 4) a[i + 2] = b[i + 2];
@@ -71,7 +65,6 @@ function sourcePixels(c, size = S) {
 const browser = await chromium.launch(); const page = await browser.newPage();
 for (const seed of (process.env.SEEDS ?? "1,2,3,4,5,6").split(",").map(Number)) {
   const c = candidate(seed);
-  // 1. Does the JavaScript pattern raster match Blink's rendering of the unfiltered SVG?
   const blinkSrc = await page.evaluate(async (src) => { const img = new Image(); img.src = src; await img.decode(); const cv = document.createElement('canvas'); cv.width = cv.height = 512; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, 512, 512).data]; }, svgData(svgOf(c, false)));
   const mine = sourcePixels(c);
   let srcDiff = 0; for (let i = 0; i < mine.length; i++) if (mine[i] !== blinkSrc[i]) srcDiff++;
@@ -80,7 +73,6 @@ for (const seed of (process.env.SEEDS ?? "1,2,3,4,5,6").split(",").map(Number)) 
   const alpha = new Uint8Array(S * S);
   const hist = new Int32Array(256);
   for (let i = 0; i < S * S; i++) { alpha[i] = Math.floor((out[i * 4] + out[i * 4 + 1] + out[i * 4 + 2]) / 3 + 0.5); hist[alpha[i]]++; }
-  // Threshold with coverage closest to 4%.
   let t = 255, acc = 0, best = 255, bestErr = 1;
   for (let v = 255; v >= 0; v--) { const err = Math.abs(acc / (S * S) - 0.04); if (err < bestErr) { bestErr = err; best = v; } acc += hist[v]; }
   t = best;
@@ -89,7 +81,6 @@ for (const seed of (process.env.SEEDS ?? "1,2,3,4,5,6").split(",").map(Number)) 
   const extents = rule => { const mx = new Int32Array(S).fill(-1); let covered = 0;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const a = alpha[y * S + x]; if (rule === '>' ? a > t : a >= t) { mx[y] = x; covered++; } } return { mx, covered }; };
   const gt = extents('>'), ge = extents('>=');
-  // 2b. Pixel exactness of the full chain at 64x64 through a canvas (alpha channel = mean).
   const smallExact = await (async () => {
     const SS = 64; const mineS = sourcePixels(c, SS);
     const outS = runChain(mineS, SS, ROUNDS, c.matrices, null, null, true);
@@ -97,7 +88,6 @@ for (const seed of (process.env.SEEDS ?? "1,2,3,4,5,6").split(",").map(Number)) 
     let ok = 0; for (let i = 0; i < SS * SS; i++) if (got[i * 4 + 3] === Math.floor((outS[i * 4] + outS[i * 4 + 1] + outS[i * 4 + 2]) / 3 + 0.5)) ok++;
     return `${ok}/${SS * SS}`;
   })();
-  // 3. Readout: four stacked lines of decreasing widths, each on its own row sequence.
   const W = S + 200;
   const Ls = [600, 560, 520, 480];
   const data = svgData(svgOf(c, true));

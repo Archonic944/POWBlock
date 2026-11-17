@@ -1,5 +1,3 @@
-# For pixels whose engine value is not explained near the model's offset, search a wide
-# window for source positions with that RGB and report the offset relative to (x, y).
 import sys, json
 import numpy as np
 from PIL import Image

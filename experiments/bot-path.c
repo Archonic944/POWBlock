@@ -124,7 +124,7 @@ static long dedupNodes(void) {
   int I = S - F; long n = (long)I * I, total = 0, cap = 1; while (cap < 4 * n) cap <<= 1;
   static int32_t *id, *nid; static uint64_t *keys; static int32_t *vals;
   if (!id) { id = malloc(n * 4); nid = malloc(n * 4); keys = malloc(cap * 8); vals = malloc(cap * 4); }
-  for (long q = 0; q < n; q++) id[q] = (int32_t)SRCV[q];  // round 0: the source value itself
+  for (long q = 0; q < n; q++) id[q] = (int32_t)SRCV[q];
   for (int r = 1; r <= R; r++) {
     memset(vals, 0xff, cap * 4); int32_t count = 0;
     for (long q = 0; q < n; q++) {

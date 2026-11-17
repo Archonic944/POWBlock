@@ -1,4 +1,3 @@
-// Native bot, one matrix and fold per round, gather and matrix timed separately, branch-free.
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -27,7 +26,7 @@ int main(int argc, char **argv) {
         int r0 = q[0], g0 = q[1], b0 = q[2];
         int v0 = m[0] * r0 + m[1] * g0 + m[2] * b0 + m[3], v1 = m[4] * r0 + m[5] * g0 + m[6] * b0 + m[7], v2 = m[8] * r0 + m[9] * g0 + m[10] * b0 + m[11];
         v0 = v0 < 0 ? 0 : v0 > 255 ? 255 : v0; v1 = v1 < 0 ? 0 : v1 > 255 ? 255 : v1; v2 = v2 < 0 ? 0 : v2 > 255 ? 255 : v2;
-        v0 = v0 < 128 ? 255 - v0 : v0; v1 = v1 < 128 ? 255 - v1 : v1; v2 = v2 < 128 ? 255 - v2 : v2;  // fold
+        v0 = v0 < 128 ? 255 - v0 : v0; v1 = v1 < 128 ? 255 - v1 : v1; v2 = v2 < 128 ? 255 - v2 : v2;
         q[0] = (uint8_t)(v0 * alive); q[1] = (uint8_t)(v1 * alive); q[2] = (uint8_t)(v2 * alive);
       }
       tm += now() - t1; tg += t1 - t0;

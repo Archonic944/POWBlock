@@ -1,4 +1,3 @@
-// Server generation cost per puzzle.
 // Usage: node experiments/gen-profile.mjs [puzzles]
 import { deriveParams } from '../src/raster/puzzle.js';
 const count = Number(process.argv[2] ?? 10);

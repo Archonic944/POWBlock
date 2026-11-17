@@ -1,5 +1,3 @@
-// A shrinking SVG computation: displace, combine sixteen tiles, repeat. Four final
-// colors become four gaps in a shape; one line through each gap measures the answer.
 import crypto from 'node:crypto';
 import { evaluateCandidate as evaluateJs, stageSizes, FIELD_CELL, READOUT_PARTS, OUTPUT_ORDERS } from './model.js';
 import { nativeBatch } from './native.js';
@@ -10,7 +8,7 @@ export const DEFAULTS = {
   plantedCount: 1,
   size: 1088,             // 1024 working pixels plus the wrap margin
   frame: 64,              // positive displacements reach at most 63 pixels beyond an edge
-  period: 17,             // four readings, each in 1..period
+  period: 17,
 };
 
 // One operation throughout: |a-b|, this matrix, then max(v,255-v). Integer
@@ -159,9 +157,6 @@ function sourceFilter(p, cand) {
   return filterElement(p, 'source', body);
 }
 
-// One repeated stage. A permutation visits every input pixel. Sixteen disjoint tiles
-// then combine into one tile with the same difference/matrix/fold operation. The last
-// stage uses four orders of the same sixteen inputs for the four independent readings.
 export function stageFilter(p, cand, index) {
   const side = stageSizes(p.size, p.frame)[index], next = side / 4, last = side === 4;
   const extent = side + p.frame, wrap = region(0, 0, extent, extent);

@@ -1,4 +1,3 @@
-// Reproducible output-distribution and native-cost sample for the current computation.
 // Usage: node experiments/computation-stats.mjs [count=1000] [--pairs]
 // These measurements check a finite sample; they are not a cryptographic bound.
 import crypto from 'node:crypto';

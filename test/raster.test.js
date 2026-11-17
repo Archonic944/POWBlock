@@ -32,7 +32,6 @@ function readoutSvg(p, colors) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${p.size}" height="${p.size}"><defs>${filter}</defs><rect width="${p.size}" height="${p.size}" filter="url(#readout)"/></svg>`;
 }
 
-// No browser is needed for these structural and native-model checks.
 test('shared challenge SVG preserves nested candidates with unique local IDs and references', () => {
   assert.equal(puzzles.raster.renderImage, challengeSvg, 'the server uses the same image renderer');
   for (const size of [128, 320, 1088]) {
@@ -422,7 +421,6 @@ for (const dpr of [1, 2, 1.25]) test(`noscript client passes the raster challeng
   }
 });
 
-// Scripted client for claim semantics.
 async function fetchChallenge(base, { config = {}, cookie: previousCookie = '' } = {}) {
   const res = await fetch(base + '/', { redirect: 'manual', headers: { cookie: previousCookie } });
   const cookie = res.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
@@ -483,7 +481,6 @@ test('a claim needs every beacon of a candidate, and a false complete claim lock
   try {
     const a = await fetchChallenge(base);
     const J = READOUT_PARTS;
-    // All but one beacon of every planted candidate: no claim completes.
     for (const n of a.params.planted) for (let j = 0; j < J - 1; j++) await beacon(base, a.nonce, n, j, a.cookie);
     assert.equal(passed(await cont(base, a.nonce, a.cookie)), false, 'partial beacons must not count');
 

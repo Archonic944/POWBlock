@@ -1,4 +1,3 @@
-// Why does Firefox drop a filter? Same displacement over different source constructions.
 import fs from 'node:fs';
 const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
 const mk = (N, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${N}" height="${N}" shape-rendering="crispEdges"><defs><filter id="d" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feDisplacementMap in="SourceGraphic" in2="SourceGraphic" scale="510" xChannelSelector="B" yChannelSelector="B"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></defs><rect width="${N}" height="${N}" fill="#0f0"/><g filter="url(#d)">${body}</g></svg>`;

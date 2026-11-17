@@ -19,7 +19,6 @@ int main(int argc, char **argv) {
   for (long i = 0; i < N * 4; i++) { x = x * 1664525u + 1013904223u; src[i] = (i & 3) == 3 ? 255 : x >> 24; }
   for (long p = 0; p < N; p++) { int px = p % S, py = p / S, sx = px + 2 * src[p * 4] - 255, sy = py + 2 * src[p * 4 + 1] - 255; gather[p] = (sx >= 0 && sx < S && sy >= 0 && sy < S) ? sy * S + sx : -1; }
   for (int m = 0; m < 64; m++) for (int j = 0; j < 12; j++) { x = x * 1664525u + 1013904223u; mat[m][j] = (j % 4 == 3) ? (int)(x >> 24) - 128 : (int)(x % 7) - 3; }
-  // Reordered strategy: output pixels sorted by their source index (counting sort by row of the source index).
   { long *cnt = calloc(S + 1, sizeof(long)); for (long p = 0; p < N; p++) cnt[gather[p] < 0 ? S : gather[p] / S]++;
     long *pos = calloc(S + 2, sizeof(long)); for (int r = 0; r <= S; r++) pos[r + 1] = pos[r] + cnt[r];
     for (long p = 0; p < N; p++) { int r = gather[p] < 0 ? S : gather[p] / S; order[pos[r]++] = p; } free(cnt); free(pos); }

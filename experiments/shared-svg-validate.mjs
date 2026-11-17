@@ -1,4 +1,3 @@
-// Validate the production shared-image path against every candidate's model output.
 import assert from 'node:assert/strict';
 import { launch } from './engines.mjs';
 import { puzzle, deriveParams, poolEntry, evaluateBatch } from '../src/raster/puzzle.js';

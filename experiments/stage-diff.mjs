@@ -12,7 +12,6 @@ const p = deriveParams('probe', 'x'), cand = p.cands[0];
 const src = sourcePixels(cand, T, p.frame);
 const fin = t => t <= 0 ? 0 : t >= 765 ? 255 : Math.floor((2 * t + 3) / 6);
 
-// Model stages.
 function stages() {
   const out = [['source', src]];
   let cur = src;

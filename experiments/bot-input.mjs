@@ -1,5 +1,3 @@
-// Writes the native evaluator's input (src/raster/eval.c) for COUNT candidates, taken from
-// consecutive puzzles, for the bot experiments. SECRET picks the deployment.
 // Usage: node experiments/bot-input.mjs [count] | ./bot-path
 import { deriveParams } from '../src/raster/puzzle.js';
 import { nativeInput } from '../src/raster/native.js';

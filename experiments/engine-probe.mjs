@@ -30,7 +30,6 @@ for (const name of which) {
     const v = await page.evaluate(k => { const r = document.getElementById('r'); const b = r.getBoundingClientRect(); return k.startsWith('shape') ? b.left : k.startsWith('anchor') ? b.height : b.width; }, k);
     console.log(`${v === expect[k] ? 'ok  ' : 'FAIL'} ${k}: ${v}`);
   }
-  // Pixel exactness of the filter chain at 128 px.
   const p = deriveParams('probe', 'x'), T = 128, cand = p.cands[0];
   const got = await page.evaluate(async ({ src, T }) => { const img = new Image(); img.src = src; await img.decode(); await new Promise(r => setTimeout(r, 300)); const cv = document.createElement('canvas'); cv.width = cv.height = T; const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, T, T).data]; },
     { src: 'data:image/svg+xml;base64,' + Buffer.from(candidateSvg({ ...p, size: T }, cand)).toString('base64'), T });

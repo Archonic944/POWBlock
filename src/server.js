@@ -1,7 +1,3 @@
-// Challenge server. The client needs no JavaScript: it loads the challenge page,
-// its rendering engine fires beacons for each winning candidate, and a meta refresh
-// sends it to /continue. The server planted the winners itself (raster/puzzle.js)
-// with an exact model of the raster (raster/model.js), so it never runs a browser.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -69,7 +65,6 @@ export function createPowServer({
   }
   const sweeper = setInterval(sweep, 10_000).unref();
 
-  // Compress repeated SVG and page markup. Browsers offer brotli over HTTPS.
   function send(req, res, status, headers, body) {
     const accept = req.headers['accept-encoding'] ?? '', big = body && body.length > 1024;
     const encoding = big && /\bbr\b/.test(accept) ? 'br' : big && /\bgzip\b/.test(accept) ? 'gzip' : null;
@@ -81,9 +76,6 @@ export function createPowServer({
 
   let poolIter = pool ? pool[Symbol.iterator]() : null;
 
-  // /?debug: a page that does not refresh and reports what the browser measured. The
-  // server prints a report comparing it with the model (debugReport) a few seconds after
-  // the last request for the challenge, and again on /continue.
   function issueChallenge(req, res, { show = true, debug = false } = {}) {
     const client = clientId(parseCookies(req.headers.cookie)) ?? crypto.randomBytes(18).toString('base64url');
     const entry = poolIter ? poolIter.next() : { done: true };
@@ -111,8 +103,6 @@ export function createPowServer({
     }, Buffer.from(html));
   }
 
-  // A puzzle may split a candidate's claim into several beacons (one per readout part);
-  // the candidate is claimed once every part has arrived.
   function handleBeacon(req, res, nonce, n, part, cookies) {
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
@@ -156,7 +146,7 @@ export function createPowServer({
     c.debug.timer = setTimeout(() => log('debug-report', nonce, '\n' + debugReport(nonce, c)), 3000);
     c.debug.timer.unref();
   }
-  // The browser's readings next to the model's, per candidate.
+
   function debugReport(nonce, c) {
     const p = c.params, J = puzzle.parts(p), d = c.debug, lines = [];
     lines.push(`user agent: ${d.ua}`);
@@ -258,7 +248,6 @@ export function createPowServer({
   return server;
 }
 
-// Run directly: node src/server.js [port]
 // POW_SECRET (hex) keeps the secret across restarts; POW_POOL names a pool file from
 // tools/generate-pool.mjs made with that secret.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
