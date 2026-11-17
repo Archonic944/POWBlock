@@ -1,4 +1,4 @@
-# POWBLOCK
+# POWBlock
 
 A browser proof of work (POW) through SVG filter math! **No JavaScript is required for the client.** Passes automatically on Firefox (126+), Chromium (105+), and WebKit (16+), with no interaction from the user required.
 
