@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { evaluateCandidate as evaluateJs, stageSizes, FIELD_CELL, READOUT_PARTS, OUTPUT_ORDERS } from './model.js';
-import { nativeBatch } from './native.js';
+import { evaluateCandidate as evaluateJs, compute, stageSizes, FIELD_CELL, READOUT_PARTS, OUTPUT_ORDERS } from './model.js';
+import { nativeBatch, nativeColors } from './native.js';
 export { FIELD_CELL, READOUT_PARTS };
 
 export const DEFAULTS = {
@@ -80,6 +80,14 @@ export function evaluateBatch(p, cands) {
   return (p.useJs ? null : nativeBatch(p, cands)) ?? cands.map(cand => evaluateJs(p, cand).heights);
 }
 export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [cand])[0] });
+// The four final colors of each candidate, the values its heights are derived from.
+export function evaluateColors(p, cands) {
+  return (p.useJs ? null : nativeColors(p, cands)) ?? cands.map(cand => {
+    const { image } = compute(p, cand);
+    return Array.from({ length: READOUT_PARTS }, (_, j) => [...image.subarray(j * p.size * 4, j * p.size * 4 + 3)]);
+  });
+}
+const plantedColors = (p, colors) => Object.fromEntries(p.planted.map((n, k) => [n, colors[k]]));
 
 export function deriveParams(secret, nonce, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce };
@@ -90,7 +98,7 @@ export function deriveParams(secret, nonce, overrides = {}) {
   return p;
 }
 export function poolEntry(p) {
-  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1) };
+  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), colors: p.planted.map(n => p.colors[n]) };
 }
 export function restoreParams(secret, entry, overrides = {}) {
   const p = { ...DEFAULTS, ...overrides, nonce: entry.nonce };
@@ -100,18 +108,22 @@ export function restoreParams(secret, entry, overrides = {}) {
   if (entry.offsets.length !== p.candidates || entry.planted.length !== p.plantedCount) throw new Error('pool entry does not match the puzzle parameters');
   p.offsets = [[], ...entry.offsets];
   p.planted = [...entry.planted];
-  p.plantEvaluations = 0;
+  // Entries from before colors were stored are evaluated once here instead.
+  p.colors = plantedColors(p, entry.colors ?? evaluateColors(p, p.planted.map(n => p.cands[n - 1])));
+  p.plantEvaluations = entry.colors ? 0 : p.planted.length;
   return p;
 }
 function plant(p, next) {
   const order = Array.from({ length: p.candidates }, (_, i) => i + 1);
   for (let i = order.length - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
   const plantedOrder = order.slice(0, p.plantedCount);
-  const heights = evaluateBatch(p, plantedOrder.map(n => p.cands[n - 1]));
+  // Keep the planted colors: the results page shows them without evaluating again.
+  const colors = evaluateColors(p, plantedOrder.map(n => p.cands[n - 1]));
   p.offsets = [[], ...Array.from({ length: p.candidates }, () => Array.from({ length: READOUT_PARTS }, () => next(p.period)))];
   p.planted = [...plantedOrder].sort((a, b) => a - b);
   p.plantEvaluations = p.planted.length;
-  plantedOrder.forEach((n, k) => { p.offsets[n] = heights[k].map(h => h % p.period); });
+  p.colors = plantedColors(p, p.planted.map(n => colors[plantedOrder.indexOf(n)]));
+  plantedOrder.forEach((n, k) => { p.offsets[n] = colors[k].map(rgb => (rgb[0] + rgb[1] + rgb[2]) % p.period + 1).map(h => h % p.period); });
 }
 export function beacons(p, n) {
   return evaluateCandidate(p, p.cands[n - 1]).heights.map((h, j) => h % p.period === p.offsets[n][j]);
@@ -208,13 +220,49 @@ export function readoutFilter(p) {
 }
 
 // Finite `stages` leaves the corresponding intermediate image visible for probes.
-export function candidateSvg(p, cand, { stages = Infinity } = {}) {
-  const S = p.size, pat = cand.stripes[0], count = Math.min(stages, stageSizes(S, p.frame).length);
+// Browsers run SVG filters at the displayed resolution, so a scaled stage image
+// computes different pixels. This resizes by a power of two inside the filter
+// instead, with exact pixel copies: one feOffset per kept column (or row) to shrink,
+// plus an feTile to widen each one when growing. The stage itself is computed 1:1.
+// Each axis is its own filter: WebKit renders nothing for a filter with more than
+// 200 primitives, and Firefox nothing for one on a <g> with more than 256.
+function resampleAxis(input, id, from, to, across, horizontal) {
+  const box = (at, length) => horizontal ? region(at, 0, length, across) : region(0, at, across, length);
+  const shift = d => horizontal ? `dx="${d}" dy="0"` : `dx="0" dy="${d}"`;
+  let body = '', nodes = '';
+  if (to >= from) {
+    const k = to / from;
+    for (let i = 0; i < from; i++) {
+      body += `<feOffset in="${input}" ${shift(i * (k - 1))} ${box(i * k, 1)} result="${id}o${i}"/><feTile in="${id}o${i}" ${box(i * k, k)} result="${id}t${i}"/>`;
+      nodes += `<feMergeNode in="${id}t${i}"/>`;
+    }
+  } else {
+    const k = from / to;
+    for (let i = 0; i < to; i++) {
+      body += `<feOffset in="${input}" ${shift(-i * (k - 1))} ${box(i, 1)} result="${id}o${i}"/>`;
+      nodes += `<feMergeNode in="${id}o${i}"/>`;
+    }
+  }
+  return body + `<feMerge ${box(0, to)} result="${id}">${nodes}</feMerge>`;
+}
+
+export function candidateSvg(p, cand, { stages = Infinity, box = null } = {}) {
+  const S = p.size, pat = cand.stripes[0], sizes = stageSizes(S, p.frame), count = Math.min(stages, sizes.length);
   const filters = [sourceFilter(p, cand)];
   let body = `<g filter="url(#source)"><rect width="${S}" height="${S}" fill="url(#s)"/></g>`;
   for (let i = 0; i < count; i++) { filters.push(stageFilter(p, cand, i)); body = `<g filter="url(#stage${i})">${body}</g>`; }
   if (stages === Infinity) { filters.push(readoutFilter(p)); body = `<g filter="url(#readout)">${body}</g>`; }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges"><defs>` +
+  let W = S, H = S;
+  if (box) {
+    // Resize the stage's working pixels (the 1 x 4 column after the last stage) to fit box.
+    const w = sizes[count] ?? 1, h = sizes[count] ?? READOUT_PARTS, f = box / Math.max(w, h);
+    W = w * f; H = h * f;
+    const extent = Math.max(S, W, H), resize = (id, axis) =>
+      `<filter id="${id}" filterUnits="userSpaceOnUse" ${region(0, 0, extent, extent)} color-interpolation-filters="sRGB">${axis}</filter>`;
+    filters.push(resize('resize-x', resampleAxis('SourceGraphic', 'rx', w, W, h, true)), resize('resize-y', resampleAxis('SourceGraphic', 'ry', h, H, W, false)));
+    body = `<g filter="url(#resize-y)"><g filter="url(#resize-x)">${body}</g></g>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges"><defs>` +
     `<pattern id="s" width="${pat.w}" height="${pat.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${pat.dx} ${pat.dy})">${rectsOf(pat)}</pattern>` +
     filters.join('') + `</defs>${body}</svg>`;
 }

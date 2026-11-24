@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { deriveParams, candidateSvg, challengeSvg, readoutFilter, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
 import { evaluateCandidate as evaluateJs, finalImage, compute, runStage, stageSizes, fieldPixels, OUTPUT_ORDERS, READOUT_PARTS, outputValues, readoutAlpha } from '../src/raster/model.js';
 import { nativeBinary, nativeColors } from '../src/raster/native.js';
-import { stageImage } from '../src/raster/stage-image.js';
+import { STAGE_BOX } from '../src/raster/results.js';
 import { createPowServer, puzzles } from '../src/server.js';
 
 const SECRET = 'raster-test';
@@ -178,21 +178,40 @@ test('readout SVG handles every channel byte and every residue exactly', async (
   await page.close();
 });
 
-test('stage PNGs preserve the computation pixels', async () => {
-  const p = deriveParams(SECRET, 'stage-png', { size: 128, candidates: 1 });
+// WebKit drops a filter with more than 200 primitives, and Firefox one on a <g> with
+// more than 256: the element renders blank instead.
+test('every filter in a stage SVG stays within the engines\' primitive limits', () => {
+  for (const size of [128, 1088]) {
+    const p = deriveParams(SECRET, `stage-limit-${size}`, { size, candidates: 1 });
+    for (let stage = 0; stage <= stageSizes(p.size, p.frame).length; stage++) {
+      const svg = candidateSvg(p, p.cands[0], { stages: stage, box: STAGE_BOX });
+      for (const [, id, body] of svg.matchAll(/<filter id="([^"]+)"[^>]*>(.*?)<\/filter>/g)) {
+        const count = (body.match(/<fe(?!MergeNode|Func)[A-Z]\w*/g) ?? []).length;
+        assert.ok(count <= 200, `size ${size} stage ${stage} filter ${id} has ${count} primitives`);
+      }
+    }
+  }
+});
+
+for (const size of [128, 1088]) test(`stage SVGs resize the computation pixels exactly (size ${size})`, async () => {
+  const p = deriveParams(SECRET, `stage-svg-${size}`, { size, candidates: 1 });
   const page = await (await getBrowser()).newPage(), sizes = stageSizes(p.size, p.frame);
   for (let stage = 0; stage <= sizes.length; stage++) {
-    const width = sizes[stage] ?? 1, height = sizes[stage] ?? 4;
-    const png = stageImage(p, 1, stage), { image } = compute(p, p.cands[0], p.size, { stages: stage });
-    const got = await page.evaluate(async ({ src, width, height }) => {
+    const w = sizes[stage] ?? 1, h = sizes[stage] ?? READOUT_PARTS, f = STAGE_BOX / Math.max(w, h), W = w * f, H = h * f;
+    const svg = candidateSvg(p, p.cands[0], { stages: stage, box: STAGE_BOX }), { image } = compute(p, p.cands[0], p.size, { stages: stage });
+    assert.match(svg, new RegExp(`^<svg [^>]*width="${W}" height="${H}"`), `stage ${stage} is drawn at its natural size`);
+    const got = await page.evaluate(async ({ src, W, H }) => {
       const img = new Image(); img.src = src; await img.decode();
-      const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
-      const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0);
-      return [...ctx.getImageData(0, 0, width, height).data];
-    }, { src: 'data:image/png;base64,' + png.toString('base64'), width, height });
+      const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(0, 0, W, H).data];
+    }, { src: imageUrl(svg), W, H });
     const expected = [];
-    for (let y = 0; y < height; y++) expected.push(...image.subarray(y * p.size * 4, (y * p.size + width) * 4));
-    assert.deepEqual(got, expected, `stage ${stage}`);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const at = (Math.floor(y / f) * p.size + Math.floor(x / f)) * 4;
+      expected.push(...image.subarray(at, at + 3), 255);
+    }
+    assert.deepEqual(got, expected, `stage ${stage}: ${w}x${h} resized to ${W}x${H}`);
   }
   await page.close();
 });
@@ -382,36 +401,40 @@ for (const dpr of [1, 2, 1.25]) test(`noscript client passes the raster challeng
     while (Date.now() - t0 < 60_000) { title = await page.title().catch(() => ''); if (title === 'Welcome') break; await page.waitForTimeout(100); }
     assert.equal(title, 'Welcome');
     assert.equal(events.filter(e => e[0] === 'issued').length, 1, 'passed on the first challenge');
-    assert.equal(await page.locator('details.candidate').count(), 12, 'the success page retains every candidate');
-    assert.equal(await page.locator('details.decoy').count(), 10, 'only unplanted candidates are marked as decoys');
+    assert.equal(await page.locator('.candidate').count(), 12, 'the success page retains every candidate');
+    assert.equal(await page.locator('.candidate.decoy').count(), 10, 'only unplanted candidates are marked as decoys');
+    assert.equal(await page.locator('details.candidate').count(), 2, 'only planted candidates have details');
     assert.equal(stageRequests.length, 0, 'closed candidates do not request stage images');
     if (dpr === 1) {
       const candidate = page.locator('details.candidate').first();
       await candidate.locator('summary').click();
       assert.equal(await candidate.getAttribute('open'), '', 'candidate details open without JavaScript');
       assert.equal(await candidate.locator('svg.diagram').isVisible(), true);
+      const nonce = events.find(e => e[0] === 'issued')[1];
+      const completed = deriveParams(SECRET, nonce, { candidates: 12, plantedCount: 2 }), n = completed.planted[0];
+      assert.equal(await candidate.locator('.candidate-title').textContent(), `Candidate ${n}required`, 'the first details card is the first planted candidate');
       const dimensions = await candidate.locator('.stage-image').evaluateAll(async elements => Promise.all(elements.map(async el => {
         const image = new Image(); image.src = getComputedStyle(el).backgroundImage.slice(5, -2); await image.decode();
         return [image.naturalWidth, image.naturalHeight];
       })));
-      assert.deepEqual(dimensions, [[1024, 1024], [256, 256], [64, 64], [16, 16], [4, 4], [1, 4]]);
-      assert.equal((await fetch(base + '/result/1/stage/0.png')).status, 404, 'stage images require a completed puzzle receipt and pass');
-      assert.equal((await ctx.request.get(base + '/result/1/stage/99.png')).status(), 404);
+      assert.deepEqual(dimensions, [[128, 128], [128, 128], [128, 128], [128, 128], [128, 128], [32, 128]]);
+      assert.equal((await fetch(base + `/result/${n}/stage/0.svg`)).status, 404, 'stage images require a completed puzzle receipt and pass');
+      assert.equal((await ctx.request.get(base + `/result/${n}/stage/99.svg`)).status(), 404);
+      const decoy = Array.from({ length: 12 }, (_, k) => k + 1).find(k => !completed.planted.includes(k));
+      assert.equal((await ctx.request.get(base + `/result/${decoy}/stage/0.svg`)).status(), 404, 'decoys have no stage images');
       assert.equal(await candidate.locator('tbody tr').count(), 4);
-      const nonce = events.find(e => e[0] === 'issued')[1];
-      const completed = deriveParams(SECRET, nonce, { candidates: 12, plantedCount: 2 });
-      assert.deepEqual(await candidate.locator('tbody td:first-of-type').allTextContents(), evaluateCandidate(completed, completed.cands[0]).heights.map(h => `${h} px`), 'details use the same candidate that was solved');
-      assert.deepEqual(await candidate.locator('tbody td:nth-of-type(2)').allTextContents(), completed.offsets[1].map(h => `${h || completed.period} px`));
+      assert.deepEqual(await candidate.locator('tbody td:first-of-type').allTextContents(), evaluateCandidate(completed, completed.cands[n - 1]).heights.map(h => `${h} px`), 'details use the same candidate that was solved');
+      assert.deepEqual(await candidate.locator('tbody td:nth-of-type(2)').allTextContents(), completed.offsets[n].map(h => `${h || completed.period} px`));
       assert.equal(await page.locator('.puzzle-id').count(), 1);
       assert.equal(await page.locator('.puzzle-id code').innerText(), nonce);
-      const { image: finalColors } = compute(completed, completed.cands[0]);
+      const { image: finalColors } = compute(completed, completed.cands[n - 1]);
       const sums = Array.from({ length: 4 }, (_, j) => {
         const rgb = [...finalColors.subarray(j * completed.size * 4, j * completed.size * 4 + 3)];
         return `${rgb.join(' + ')} = ${rgb.reduce((a, b) => a + b, 0)}`;
       });
       assert.deepEqual(await candidate.locator('.color-sum').allTextContents(), sums);
       await page.reload();
-      assert.equal(await page.locator('details.candidate').count(), 12, 'refresh retains the completed puzzle');
+      assert.equal(await page.locator('.candidate').count(), 12, 'refresh retains the completed puzzle');
       assert.equal(events.filter(e => e[0] === 'issued').length, 1, 'review does not issue another challenge');
     }
     console.log(`passed in ${Date.now() - t0} ms`);
@@ -526,7 +549,7 @@ for (const order of ['decoy-first', 'required-first', 'during-continue', 'after-
       } else await report(decoy);
     }
     assert.equal((await cont(base, a.nonce, session)).status, 403);
-    for (const path of ['/', '/?debug', '/reset', '/result/1/stage/0.png']) {
+    for (const path of ['/', '/?debug', '/reset', '/result/1/stage/0.svg']) {
       const res = await fetch(base + path, { headers: { cookie: session }, redirect: 'manual' });
       assert.equal(res.status, 403, 'the blocked session cannot retry or use a prior pass');
       await res.arrayBuffer();
@@ -600,6 +623,10 @@ test('a pooled puzzle restores exactly, and the server serves each entry once', 
   const p = deriveParams(SECRET, 'pool1'), q = restoreParams(SECRET, entries[0]);
   assert.equal(renderPage(q), renderPage(p));
   for (let n = 1; n <= p.candidates; n++) assert.deepEqual(beacons(q, n), beacons(p, n));
+  assert.deepEqual(q.colors, p.colors, 'pool entries carry the planted colors');
+  assert.equal(q.plantEvaluations, 0, 'restoring a current entry evaluates nothing');
+  const { colors, ...legacy } = entries[0], r = restoreParams(SECRET, legacy);
+  assert.deepEqual(r.colors, p.colors, 'entries without colors are evaluated on restore');
   const { server, base } = await startServer({ continueGraceMs: 50, pool: entries });
   try {
     const a = await fetchChallenge(base), b = await fetchChallenge(base), c = await fetchChallenge(base);

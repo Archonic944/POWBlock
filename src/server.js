@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { puzzle as rasterPuzzle } from './raster/puzzle.js';
-import { renderResults } from './raster/results.js';
-import { stageImage } from './raster/stage-image.js';
+import { puzzle as rasterPuzzle, candidateSvg } from './raster/puzzle.js';
+import { renderResults, STAGE_BOX } from './raster/results.js';
+import { stageSizes } from './raster/model.js';
 
 export const puzzles = { raster: rasterPuzzle };
 const newNonce = () => crypto.randomBytes(9).toString('base64url');
@@ -226,11 +226,15 @@ export function createPowServer({
     }
     if (url.pathname === '/continue') return void handleContinue(req, res, url.searchParams.get('c'), cookies);
     if (url.pathname === '/favicon.ico') return send(req, res, 404, {}, null);
-    const stage = url.pathname.match(/^\/result\/(\d+)\/stage\/(\d+)\.png$/);
+    const stage = url.pathname.match(/^\/result\/(\d+)\/stage\/(\d+)\.svg$/);
     if (stage) {
-      const result = hasPass(cookies) && completed.get(cookies.pow_result);
-      const image = result && Date.now() < result.expires ? stageImage(result.params, Number(stage[1]), Number(stage[2])) : null;
-      return send(req, res, image ? 200 : 404, { 'content-type': 'image/png' }, image);
+      // The browser computes stage images; the server only writes the SVG. Only planted
+      // candidates are shown in detail on the results page.
+      const result = hasPass(cookies) && completed.get(cookies.pow_result), n = Number(stage[1]), i = Number(stage[2]);
+      const p = result && Date.now() < result.expires ? result.params : null;
+      if (!p || !p.planted.includes(n) || i > stageSizes(p.size, p.frame).length) return send(req, res, 404, {}, null);
+      return send(req, res, 200, { 'content-type': 'image/svg+xml; charset=utf-8' },
+        Buffer.from(candidateSvg(p, p.cands[n - 1], { stages: i, box: STAGE_BOX })));
     }
     // Background requests (including Chrome DevTools' workspace discovery) must
     // not issue another challenge and replace the active page's pow_c cookie.
