@@ -49,10 +49,6 @@ In other words, each time we run the displacement map, we shrink the image, agai
 
 Rinse and repeat through more rounds of the same filters, and before you know it, we have a 4x4 image! The final round reduces the image from 4x4 to 1x4, instead of what you'd expect, 1x1. That's to facilitate the next step.
 
-![A meme](artifacts/powmeme.jpg)
-*Those four pixels are the result of all our browser's hard work...*
-
-
 > \* Well, maybe not. The image isn't a fully random jumble of pixels, since that would be very expensive to send to the browser. Not great to send a 3MB image to each client during a DDoS attack (which is where a proof of work is useful). Instead, the image is semi-random, using repeating patterns of colored lines. In early experiments, it didn't seem like this generation method could be exploited, but you never know...
 
 ## The proof
