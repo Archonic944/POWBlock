@@ -3,6 +3,45 @@ import { stageSizes } from './model.js';
 // Stage images are drawn at exactly this size (see candidateSvg's box), never scaled.
 export const STAGE_BOX = 128;
 
+// OPTIONAL, Chromium only: fixes lag and inconsistent rendering of the stage images.
+// The page works without it; with JavaScript off, in other browsers, or if anything
+// here fails, the stage images are the plain SVG backgrounds.
+// Chromium recomputes an SVG image's filters whenever the zoom level changes, which
+// lags, and at fractional zoom levels (67%, 80%, 90%, 110%, ...) it computes
+// different pixels. Drawing each SVG once into a canvas at its natural size gives
+// the exact pixels at any zoom, and zooming then scales a bitmap. Firefox and Safari
+// render the SVGs correctly and are left alone.
+const CHROMIUM_RASTER_SCRIPT = `<script>
+// Optional (Chromium only): draws stage images into canvases. See results.js.
+(() => {
+  if (!navigator.userAgentData?.brands?.some(b => b.brand === 'Chromium')) return;
+  const draw = el => {
+    const fallback = () => el.classList.add('svg');
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+          canvas.getContext('2d').drawImage(img, 0, 0);
+          el.append(canvas);
+        } catch { fallback(); }
+      };
+      img.onerror = fallback;
+      img.src = el.dataset.src;
+    } catch { fallback(); }
+  };
+  document.addEventListener('toggle', e => {
+    const card = e.target;
+    if (!card.open || !card.matches?.('details.candidate') || card.dataset.raster) return;
+    card.dataset.raster = '1';
+    card.querySelectorAll('.stage-image').forEach(draw);
+  }, true);
+  // Last, so a failure above leaves the SVG backgrounds in place.
+  document.documentElement.classList.add('raster');
+})();
+</script>`;
+
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function preview(heights, matches, period) {
@@ -14,7 +53,7 @@ function preview(heights, matches, period) {
 
 function diagram(p, heights, candidate) {
   const sides = stageSizes(p.size, p.frame);
-  const stages = [...sides, null].map((side, i) => `<figure><div class="stage-image" role="img" aria-label="Candidate ${candidate}, ${i === 0 ? 'source image' : `stage ${i}`}" style="--image:url(/result/${candidate}/stage/${i}.svg)"></div><figcaption>${i === 0 ? 'Source' : side ? `Stage ${i}` : 'Four colors'}${side ? `<span>${side}²</span>` : ''}</figcaption></figure>`).join('');
+  const stages = [...sides, null].map((side, i) => `<figure><div class="stage-image" role="img" aria-label="Candidate ${candidate}, ${i === 0 ? 'source image' : `stage ${i}`}" data-src="/result/${candidate}/stage/${i}.svg" style="--image:url(/result/${candidate}/stage/${i}.svg)"></div><figcaption>${i === 0 ? 'Source' : side ? `Stage ${i}` : 'Four colors'}${side ? `<span>${side}²</span>` : ''}</figcaption></figure>`).join('');
   const rows = heights.map((h, j) => {
     const y = 127 + j * 57, gap = y + (h - 1) * 34 / p.period;
     return `<rect x="28" y="${y}" width="64" height="34" fill="#283a49"/><rect x="28" y="${gap}" width="64" height="2" fill="white"/><path d="M16 ${gap + 1}H116" stroke="#1670c5" stroke-width="2"/><path d="M116 ${gap + 1}H142V${y + 14}H158" fill="none" stroke="#81909b"/><text x="166" y="${y + 18}">Gap ${j + 1} · position ${h - 1}</text>`;
@@ -68,8 +107,10 @@ ${outcome}
   .diagrams{align-self:start;position:sticky;top:24px}
   .stage-images{display:grid;grid-template-columns:repeat(auto-fill,${STAGE_BOX}px);gap:20px 12px;margin-bottom:20px}
   figure{margin:0;min-width:0}
-  .stage-image{width:${STAGE_BOX}px;height:${STAGE_BOX}px;background:#f0f2f4 center no-repeat}
+  .stage-image{width:${STAGE_BOX}px;height:${STAGE_BOX}px;background:#f0f2f4 center no-repeat;display:grid;place-items:center}
   .candidate[open] .stage-image{background-image:var(--image)}
+  .raster .candidate[open] .stage-image:not(.svg){background-image:none}
+  .stage-image canvas{display:block;image-rendering:pixelated}
   figcaption{font-size:13px;margin-top:6px}figcaption span{display:block;color:#697580}
   .diagram{width:100%;height:auto}
   .diagram text{font:18px system-ui,sans-serif;fill:#425768}
@@ -93,5 +134,5 @@ ${outcome}
   </style></head><body><main><h1>You passed the CSS proof of work.</h1>
 <p><a href="/reset">Reset my session</a></p>
 <p class="puzzle-id">Puzzle nonce <code>${escapeHtml(p.nonce)}</code></p>
-<p class="intro">Click any candidate for more information.</p><div class="candidates">${cards}</div></main></body></html>`;
+<p class="intro">Click any candidate for more information.</p><div class="candidates">${cards}</div></main>${CHROMIUM_RASTER_SCRIPT}</body></html>`;
 }

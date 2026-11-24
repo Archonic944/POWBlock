@@ -618,6 +618,41 @@ test('a blacklist expires after the configured duration', async () => {
   } finally { server.close(); }
 });
 
+test('the optional Chromium script draws exact stage images at a fractional zoom', async () => {
+  const config = { candidates: 6, plantedCount: 1 };
+  const fixture = deriveParams(SECRET, 'chromium-raster', config);
+  const { server, base } = await startServer({ config, pool: [poolEntry(fixture)] });
+  try {
+    // Pass without JavaScript, as a real client does, then view the results with it.
+    const solver = await (await getBrowser()).newContext({ javaScriptEnabled: false });
+    const page = await solver.newPage();
+    await page.goto(base + '/');
+    const t0 = Date.now();
+    while (Date.now() - t0 < 60_000 && await page.title().catch(() => '') !== 'Welcome') await page.waitForTimeout(100);
+    const viewer = await (await getBrowser()).newContext({ deviceScaleFactor: 1.1 });
+    await viewer.addCookies(await solver.cookies());
+    const results = await viewer.newPage();
+    await results.goto(base + '/');
+    assert.equal(await results.evaluate(() => document.documentElement.classList.contains('raster')), true, 'the script runs in Chromium');
+    const n = fixture.planted[0], card = results.locator('details.candidate').first();
+    await card.locator('summary').click();
+    await results.waitForFunction(() => document.querySelectorAll('details[open] .stage-image canvas').length === 6);
+    assert.deepEqual(await card.locator('.stage-image').evaluateAll(els => els.map(el => getComputedStyle(el).backgroundImage)), Array(6).fill('none'), 'canvases replace the SVG backgrounds');
+    const sizes = stageSizes(fixture.size, fixture.frame);
+    const got = await card.locator('.stage-image canvas').evaluateAll(cs => cs.map(c => [c.width, c.height, [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data]]));
+    got.forEach(([W, H, data], i) => {
+      const w = sizes[i] ?? 1, h = sizes[i] ?? READOUT_PARTS, f = STAGE_BOX / Math.max(w, h), { image } = compute(fixture, fixture.cands[n - 1], fixture.size, { stages: i });
+      assert.deepEqual([W, H], [w * f, h * f]);
+      const expected = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const at = (Math.floor(y / f) * fixture.size + Math.floor(x / f)) * 4; expected.push(...image.subarray(at, at + 3), 255); }
+      assert.ok(data.every((v, k) => v === expected[k]), `stage ${i} canvas matches the model`);
+    });
+    await solver.close(); await viewer.close();
+  } finally {
+    server.close();
+  }
+});
+
 test('a pooled puzzle restores exactly, and the server serves each entry once', async () => {
   const entries = ['pool1', 'pool2'].map(nonce => JSON.parse(JSON.stringify(poolEntry(deriveParams(SECRET, nonce)))));
   const p = deriveParams(SECRET, 'pool1'), q = restoreParams(SECRET, entries[0]);
