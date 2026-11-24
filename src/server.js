@@ -194,7 +194,7 @@ export function createPowServer({
     send(req, res, 403, { 'content-type': 'text/html; charset=utf-8',
       'retry-after': String(Math.max(1, Math.ceil((blockExpiry(req, parseCookies(req.headers.cookie)) - Date.now()) / 1000))),
       'set-cookie': ['pow_pass=; Path=/; Max-Age=0', 'pow_result=; Path=/; Max-Age=0'] },
-    Buffer.from('<!doctype html><title>Access blocked</title><h1>Access blocked</h1><p>Access from this IP address or browser session is temporarily blocked after a decoy report.</p>'));
+    Buffer.from('<!doctype html><title>Access blocked</title><h1>Access blocked</h1><p>Access from this IP address or browser session is temporarily blocked for not passing the POWBlock rendering challenge.</p>'));
   }
 
   const server = http.createServer((req, res) => {

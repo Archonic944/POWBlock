@@ -111,8 +111,9 @@ for (const dpr of [1, 1.25]) test(`noscript client passes the challenge at devic
     assert.equal(await page.locator('.candidate.decoy').count(), 10);
     const card = page.locator('details.candidate').first(), n = fixture.planted[0];
     await card.locator('summary').click();
-    assert.deepEqual(await card.locator('tbody td:first-of-type').allTextContents(),
-      evaluateCandidate(fixture, fixture.cands[n - 1]).heights.map(h => `${h} px`), 'results show the solved candidate');
+    assert.equal(await card.locator('.magic').textContent(),
+      `Magic numbers (from SVG rendering): ${evaluateCandidate(fixture, fixture.cands[n - 1]).heights.map(h => h - 1).join(', ')}`, 'results show the solved candidate');
+    assert.equal(await card.locator('.targets').textContent(), (await card.locator('.magic').textContent()).replace('Magic numbers (from SVG rendering)', 'Targets'));
     console.log(`passed in ${Date.now() - t0} ms`);
     await ctx.close();
   } finally {

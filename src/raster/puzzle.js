@@ -304,11 +304,14 @@ function firefoxZoomRules() {
   }
   return css;
 }
+// The size query for container q<r>: its height is r (or period, for r = 0) pixels.
+// The results page displays these same conditions.
+export function sizeCondition(p, r) {
+  const h = r || p.period;
+  return `(${h - 0.5}px<height<${h + 0.5}px)`;
+}
 function beaconCss(p, body) {
-  return Array.from({ length: p.period }, (_, r) => {
-    const h = r || p.period;
-    return `@container q${r} (${h - 0.5}px<height<${h + 0.5}px){${body}}`;
-  });
+  return Array.from({ length: p.period }, (_, r) => `@container q${r} ${sizeCondition(p, r)}{${body}}`);
 }
 function debugCss(p, prefix) {
   const css = ['r-y,r-z{display:block;width:1px;height:1px}'];
@@ -323,6 +326,14 @@ function debugCss(p, prefix) {
   }
   return css;
 }
+// Explanatory copy shown during the challenge, and kept on the results page so it can
+// still be read after the automatic refresh.
+const README_URL = 'https://github.com/Archonic944/POWBlock#readme';
+export const INTRO_COPY = '<p>This page does a short amount of SVG rendering work in your browser. It needs no JavaScript and continues automatically.</p>';
+// The same sentence on the results page, which follows the challenge page.
+export const PAST_INTRO_COPY = '<p>The previous page did a short amount of SVG rendering work in your browser.</p>';
+export const TILE_COPY = `<p>Each tile is a very complicated SVG. After rendering an SVG, your browser sends requests for ${READOUT_PARTS} background images for it. That image request is how the server knows you have rendered the SVG.</p>` +
+  `<p><em>There's a lot more going on behind the scenes: <a href="${README_URL}">github.com/Archonic944/POWBlock</a></em></p>`;
 export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null, imageUrl = null } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
@@ -356,10 +367,10 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
   ].join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +
     `<title>${title}</title><style>\n${css}\n</style></head><body><h1>${title}</h1>` +
-    `<p>This page does a short amount of rendering work in your browser. It needs no JavaScript and continues automatically.</p>` +
+    INTRO_COPY +
     (debugPrefix ? `<p><a href="${continueUrl ?? '#'}">Continue</a></p>` : '') +
-    (debugPrefix ? `<p>Debug mode: this page does not refresh. The server prints a report a few seconds after the last request; then click Continue.</p><r-z></r-z>` : '') +
-    (show ? '<p>Each tile is one puzzle; a very complicated SVG. Four blue lines pass through gaps in its computed shape. If those lines pass through at certain positions, a background image is fetched through a CSS style rule, and the server knows if you have actually rendered the SVG.</p>' : '') +
+    (debugPrefix ? `<p>You are in debug mode. The page will not refresh automatically.</p><r-z></r-z>` : '') +
+    (show ? TILE_COPY : '') +
     `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;
 }
 export const puzzle = { deriveParams, restoreParams, renderPage, renderImage: challengeSvg, hits, beacons, readings, parts: () => READOUT_PARTS };

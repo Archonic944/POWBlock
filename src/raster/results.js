@@ -1,4 +1,5 @@
-import { stageSizes } from './model.js';
+import { stageSizes, READOUT_PARTS } from './model.js';
+import { PAST_INTRO_COPY, TILE_COPY, sizeCondition } from './puzzle.js';
 
 // Stage images are drawn at exactly this size (see candidateSvg's box), never scaled.
 export const STAGE_BOX = 128;
@@ -42,6 +43,30 @@ const CHROMIUM_RASTER_SCRIPT = `<script>
 })();
 </script>`;
 
+// Code snippets, highlighted on the server so the page needs no script.
+const tok = (cls, text) => `<span class="${cls}">${text}</span>`;
+const codeBlock = (label, lines) => `<pre class="code" aria-label="${label}"><code>${lines.join('\n')}</code></pre>`;
+const highlightCondition = condition => condition
+  .replace(/[<>]/g, c => c === '<' ? '&lt;' : '&gt;')
+  .replace(/[\d.]+px/g, m => tok('v', m))
+  .replace(/height/, tok('f', 'height'))
+  .replace(/[()]|&lt;/g, m => tok('p', m));
+// The container query each of the candidate's rows matched (the challenge page's rule).
+function sizeQuerySnippet(p, n, magic) {
+  return codeBlock('Size queries', p.offsets[n].flatMap((r, j) => [
+    ...(j ? [''] : []),
+    tok('c', `/* row ${j + 1}: magic number ${magic[j]}, height ${magic[j] + 1}px */`),
+    `${tok('k', '@container')} ${tok('n', `q${r}`)} ${highlightCondition(sizeCondition(p, r))} ${tok('p', '{')}`,
+    `  ${tok('n', 'r-x')} ${tok('p', '{')} ${tok('f', 'background-image')}${tok('p', ':')} ${tok('u', 'var')}${tok('p', '(')}--b${tok('p', ')')}${tok('p', ';')} ${tok('p', '}')}`,
+    tok('p', '}'),
+  ]));
+}
+// The background image request each matched row sends (its --b URL).
+function requestSnippet(p, n) {
+  return codeBlock('Background image requests', Array.from({ length: READOUT_PARTS }, (_, j) =>
+    `${tok('m', 'GET')} ${tok('s', `/pow/${escapeHtml(p.nonce)}/${n}-${j}.gif`)}`));
+}
+
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function preview(heights, matches, period) {
@@ -66,17 +91,18 @@ export function renderResults(p) {
   // Decoys are never evaluated, and a client that passed cannot have fired one.
   const cards = p.cands.map((_, index) => {
     const n = index + 1, colors = p.colors[n];
-    if (!colors) return `<div class="candidate decoy"><div class="decoy-body"><span class="candidate-title">Candidate ${n}<span class="tag">decoy</span></span><p>Didn’t match, so it didn’t fire.</p></div></div>`;
-    const measured = colors.map(rgb => rgb.reduce((sum, v) => sum + v, 0) % p.period + 1), target = p.offsets[n].map(v => v || p.period);
-    const matches = measured.map((h, j) => h === target[j]), passed = matches.every(Boolean);
-    const outcome = `<p><strong>${passed ? 'Passed' : 'Failed'}</strong>: <strong>${matches.filter(Boolean).length} of 4</strong> readings matched.</p>`;
-    return `<details class="candidate"><summary><span class="candidate-title">Candidate ${n}<span class="tag winner">required</span></span>${preview(measured, matches, p.period)}</summary><div class="candidate-details">${diagram(p, measured, n)}<div class="explanation"><p>Add each color’s <strong>R + G + B</strong>. The remainder after division by <strong>${p.period}</strong> gives the gap position, starting at <strong>0</strong>.</p>
-<p>The line fits in that gap, so <strong>height = gap + 1 px</strong>. The browser sends a beacon for each matching height; <strong>all four</strong> are needed to report a full match.</p>
-<table><thead><tr><th>Color → gap</th><th>Height</th><th>Target</th><th>Match</th></tr></thead><tbody>${measured.map((h, j) => {
-  const rgb = colors[j], sum = rgb.reduce((a, b) => a + b, 0);
-  return `<tr><th scope="row"><span class="color-label"><i class="swatch" style="background:rgb(${rgb.join(',')})"></i>Color ${j + 1}</span><code class="color-sum">${rgb.join(' + ')} = ${sum}</code><code class="gap-value">${sum} mod ${p.period} = <strong>${h - 1}</strong></code></th><td>${h} px</td><td>${target[j]} px</td><td>${matches[j] ? 'Yes' : 'No'}</td></tr>`;
-}).join('')}</tbody></table>
-${outcome}
+    if (!colors) return `<div class="candidate decoy"><div class="decoy-body"><span class="candidate-title">Candidate ${n}</span><p>${READOUT_PARTS} background images were not requested. This puzzle was a decoy, and if you had requested background images for it, we would have known you didn't actually render the SVGs, and would ban you.</p></div></div>`;
+    // Magic numbers are (R + G + B) mod period; a target is the magic number whose
+    // height (magic + 1) fires that row's background image.
+    const magic = colors.map(rgb => rgb.reduce((sum, v) => sum + v, 0) % p.period), target = p.offsets[n].map(v => (v || p.period) - 1);
+    const measured = magic.map(m => m + 1), matches = magic.map((m, j) => m === target[j]), passed = matches.every(Boolean), mark = passed ? '✓' : '✗';
+    return `<details class="candidate"><summary><span class="candidate-title">Candidate ${n}</span>${preview(measured, matches, p.period)}</summary><div class="candidate-details">${diagram(p, measured, n)}<div class="explanation">
+<p class="magic">Magic numbers (from SVG rendering): ${magic.join(', ')}</p>
+<p class="targets">Targets: ${target.join(', ')}</p>
+<p>Size query matched ${mark}</p>
+${sizeQuerySnippet(p, n, magic)}
+<p>All four background images requested ${mark}</p>
+${requestSnippet(p, n)}
 </div></div></details>`;
   }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Welcome</title><style>
@@ -95,9 +121,7 @@ ${outcome}
   summary::-webkit-details-marker{display:none}
   summary:hover{background:#eaf2f8}
   summary:focus-visible{outline:3px solid #1670c5;outline-offset:-3px}
-  .candidate-title{display:flex;align-items:center;justify-content:space-between;gap:16px;font-weight:600}
-  .tag{font-size:12px;font-weight:500;color:#697580}
-  .tag.winner{color:#21834d}
+  .candidate-title{display:block;font-weight:600}
   .preview{display:block;width:100%;margin-top:12px}
   .candidate[open]{grid-column:1/-1}
   .candidate[open] summary{border-bottom:1px solid #d9dfe4}
@@ -115,23 +139,19 @@ ${outcome}
   .diagram{width:100%;height:auto}
   .diagram text{font:18px system-ui,sans-serif;fill:#425768}
   .explanation{min-width:0}
-  strong{font-weight:650}
-  table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;margin:24px 0}
-  th,td{text-align:left;padding:9px 6px;border-bottom:1px solid #e2e7eb}
-  thead th{font-weight:500;color:#697580}
+  .explanation p{font-variant-numeric:tabular-nums}
+  .code{background:#000;color:#e6e6e6;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:14px 16px;border-radius:6px;overflow-x:auto;margin:-6px 0 24px;white-space:pre}
+  .code .c{color:#7f848e;font-style:italic}.code .k{color:#c678dd}.code .n{color:#e5c07b}.code .v{color:#d19a66}
+  .code .f{color:#61afef}.code .u{color:#56b6c2}.code .p{color:#abb2bf}.code .m{color:#98c379;font-weight:600}.code .s{color:#e6e6e6}
   .puzzle-id{font-size:12px;color:#697580;overflow-wrap:anywhere}
-  .color-label{display:flex;align-items:center;gap:7px;margin-bottom:6px}
-  .swatch{display:inline-block;width:18px;height:18px;border:1px solid #0002;border-radius:3px}
-  .color-sum,.gap-value{display:block;font-size:11px;font-weight:400;white-space:nowrap}
-  tbody th{font-weight:500}
   @media(max-width:700px){body{padding:28px 16px}
   .candidate-details{grid-template-columns:1fr;padding:20px;gap:24px}
   .diagrams{position:static;max-width:470px}
   .candidates{grid-template-columns:1fr}
-  th,td{padding:9px 3px}table{font-size:12px}
   }
   
   </style></head><body><main><h1>You passed the CSS proof of work.</h1>
+${PAST_INTRO_COPY}${TILE_COPY}
 <p><a href="/reset">Reset my session</a></p>
 <p class="puzzle-id">Puzzle nonce <code>${escapeHtml(p.nonce)}</code></p>
 <p class="intro">Click any candidate for more information.</p><div class="candidates">${cards}</div></main>${CHROMIUM_RASTER_SCRIPT}</body></html>`;
