@@ -111,6 +111,6 @@ Under that model, there is a 0.0012% chance that **each** puzzle hits by chance.
 
 ## Pooling
 
-By default, challenges are generated on the fly, with a new one generating every time a request is sent. You can instead have the server select from a "pool" of challenges to save CPU time.
+On my machine, it takes around 20ms to generate a challenge (native C implementation) and around 54ms more to build the page/SVG. To prevent that from running every time a request is made, we have a pool of 50,000 challenges that are served randomly in production.
 
-It takes 10-15ms to generate a challenge (native C implementation) or 30-40ms with the JS version. Those times are on my Apple M3 chip. In a practical scenario, you would probably want to pre-generate a pool of challenges.
+
