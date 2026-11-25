@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { evaluateCandidate as evaluateJs, compute, stageSizes, FIELD_CELL, READOUT_PARTS, OUTPUT_ORDERS } from './model.js';
+import { finalColors, stageSizes, FIELD_CELL, READOUT_PARTS, OUTPUT_ORDERS } from './model.js';
 import { nativeBatch, nativeColors } from './native.js';
 export { FIELD_CELL, READOUT_PARTS };
 
@@ -77,15 +77,12 @@ function shared(p) {
   p.matrix = MATRIX;
 }
 export function evaluateBatch(p, cands) {
-  return (p.useJs ? null : nativeBatch(p, cands)) ?? cands.map(cand => evaluateJs(p, cand).heights);
+  return (p.useJs ? null : nativeBatch(p, cands)) ?? cands.map(cand => finalColors(p, cand).map(rgb => (rgb[0] + rgb[1] + rgb[2]) % p.period + 1));
 }
 export const evaluateCandidate = (p, cand) => ({ heights: evaluateBatch(p, [cand])[0] });
 // The four final colors of each candidate, the values its heights are derived from.
 export function evaluateColors(p, cands) {
-  return (p.useJs ? null : nativeColors(p, cands)) ?? cands.map(cand => {
-    const { image } = compute(p, cand);
-    return Array.from({ length: READOUT_PARTS }, (_, j) => [...image.subarray(j * p.size * 4, j * p.size * 4 + 3)]);
-  });
+  return (p.useJs ? null : nativeColors(p, cands)) ?? cands.map(cand => finalColors(p, cand));
 }
 const plantedColors = (p, colors) => Object.fromEntries(p.planted.map((n, k) => [n, colors[k]]));
 
@@ -97,6 +94,14 @@ export function deriveParams(secret, nonce, overrides = {}) {
   plant(p, stream(secret, nonce, 'plant'));
   return p;
 }
+// Pre-generated challenges are numbered; their nonces come from the index and the
+// secret, so a server can pick a random index without a list, and nobody without the
+// secret can predict a nonce.
+export const poolNonce = (secret, index) => crypto.createHmac('sha256', secret).update(`pool:${index}`).digest('base64url').slice(0, 12);
+// How a challenge page is served. The server and the pool generator share this, so a
+// pre-generated page is byte-identical to one rendered on request.
+export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
+  ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` }, show, imageUrl: `/challenge/${nonce}.svg` });
 export function poolEntry(p) {
   return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), colors: p.planted.map(n => p.colors[n]) };
 }
@@ -131,9 +136,11 @@ export function beacons(p, n) {
 export const hits = (p, n) => beacons(p, n).every(Boolean);
 export const readings = (p, n) => evaluateCandidate(p, p.cands[n - 1]).heights;
 
-// Percent encoding preserves repeated SVG text for compression. The URL is placed in
-// a single-quoted CSS string inside a double-quoted HTML attribute.
-export const svgDataUrl = svg => 'data:image/svg+xml,' + svg.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
+// The URL goes in a double-quoted CSS string in the page's <style>, so the SVG's own
+// quotes become single quotes and only # (which would start a fragment) and % need
+// escaping. The SVG text stays readable and compresses well.
+const DATA_URL_ESCAPES = { '%': '%25', '#': '%23', '"': "'" };
+export const svgDataUrl = svg => 'data:image/svg+xml,' + svg.replace(/[%#"]/g, c => DATA_URL_ESCAPES[c]);
 const rectsOf = pat => pat.rects.map(r => `<rect ${region(r.x, r.y, r.w, r.h)} fill="rgb(${r.c.join(',')})"/>`).join('');
 
 // A flood-built pattern stays untainted, which is required for displacement maps in
@@ -281,15 +288,19 @@ export function challengeSvg(p) {
     `<style>.candidate{display:none}.candidate:target{display:inline}</style>${candidates}</svg>`;
 }
 
+// Each candidate's inline SVG, as a rule for the page's <style> (see svgDataUrl). With a
+// shared image it is Firefox's --single: Gecko parses a separate SVG document per
+// fragment, so it gets just this candidate. Without one it is the shape itself.
+function candidateCss(p, n, imageUrl) {
+  return `#k${n}{--${imageUrl ? 'single' : 's'}:url("${svgDataUrl(candidateSvg(p, p.cands[n - 1]))}")}`;
+}
 export function renderCandidate(p, n, beaconPrefix, show = true, debugPrefix = null, imageUrl = null) {
-  const svg = imageUrl ? `${imageUrl}#c${n}` : svgDataUrl(candidateSvg(p, p.cands[n - 1]));
-  // Gecko parses a separate SVG document per fragment; give it just this candidate.
-  const single = imageUrl ? ` style="--single:url('${svgDataUrl(candidateSvg(p, p.cands[n - 1]))}')"` : '';
+  const shared = imageUrl ? ` style="--s:url('${imageUrl}#c${n}')"` : '';
   const sections = Array.from({ length: READOUT_PARTS }, (_, j) => {
     const bits = debugPrefix ? Array.from({ length: Math.ceil(Math.log2(p.period + 1)) }, (_, k) => `<r-y class="k${k}" style="--y:url(${debugPrefix}${n}-${j}-${k}.gif)"></r-y>`).join('') : '';
     return `<r-w><r-p><i></i><br><r-c style="container-name:q${p.offsets[n][j]}${debugPrefix ? ` d${j}` : ''}"><r-x style="--b:url(${beaconPrefix}${n}-${j}.gif)"></r-x>${bits}</r-c></r-p></r-w>`;
   }).join('');
-  return `<r-k style="--s:url('${svg}')">${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f${single}></r-f>${sections}</r-q></r-k>`;
+  return `<r-k id="k${n}"${shared}>${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f></r-f>${sections}</r-q></r-k>`;
 }
 
 // Firefox samples shape images at device pixels. Its ratios are 60/n; zoom by n/60
@@ -364,6 +375,7 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/
       `r-x{width:10px;height:10px;border:1px solid #c00;background-color:#fff}`,
       ...beaconCss(p, 'r-x{background-color:#0a0}'),
     ] : []),
+    ...ids.map(n => candidateCss(p, n, imageUrl)),
   ].join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${meta}` +
     `<title>${title}</title><style>\n${css}\n</style></head><body><h1>${title}</h1>` +

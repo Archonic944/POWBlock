@@ -94,6 +94,58 @@ export function compute(p, cand, S = p.size, { stages = Infinity } = {}) {
   return { image };
 }
 
+// The four final colors, computed without building full images. compute() is the
+// reference; this gives the same bytes about three times faster. Every stripe varies
+// along one axis only, so a source pixel is a column line minus a row line, byte-wise.
+// Displacement fields are read from their small tiles.
+function tileRGB({ w, h, rects, bg }) {
+  const tile = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let col = bg;
+    for (const q of rects) if (x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h) col = q.c;
+    const i = (y * w + x) * 3; tile[i] = col[0]; tile[i + 1] = col[1]; tile[i + 2] = col[2];
+  }
+  return tile;
+}
+export function finalColors(p, cand) {
+  const sizes = stageSizes(p.size, p.frame), I0 = sizes[0], { e, b } = integerMatrix(p.matrix);
+  const [e00, e01, e02] = e[0], [e10, e11, e12] = e[1], [e20, e21, e22] = e[2], [b0, b1, b2] = b;
+  const H = new Uint8Array(I0 * 3), V = new Uint8Array(I0 * 3);
+  cand.stripes.forEach((pat, i) => {
+    const column = pat.h === 1, n = column ? pat.w : pat.h, d = column ? pat.dx : pat.dy, line = column ? H : V;
+    if ((column ? pat.h : pat.w) !== 1) throw new Error('stripes must vary along one axis');
+    const tile = tileRGB(pat), sign = i === 0 ? 1 : -1;
+    for (let k = 0; k < I0; k++) { const at = ((k - d) % n + n) % n * 3; for (let c = 0; c < 3; c++) line[k * 3 + c] += sign * tile[at + c]; }
+  });
+  let img = null; // null while reading the source lines
+  sizes.forEach((I, st) => {
+    const O = I / 4, last = I === 4, pat = cand.fields[st], tile = tileRGB(pat);
+    const col = new Int32Array(I), row = new Int32Array(I);
+    for (let i = 0; i < I; i++) { col[i] = ((i - pat.dx) % pat.w + pat.w) % pat.w * 3; row[i] = ((i - pat.dy) % pat.h + pat.h) % pat.h * pat.w * 3; }
+    const orders = last ? OUTPUT_ORDERS : [OUTPUT_ORDERS[0]], out = new Uint8Array((last ? orders.length : O * O) * 3);
+    orders.forEach((order, j) => {
+      for (let y = 0; y < O; y++) for (let x = 0; x < O; x++) {
+        let r = 0, g = 0, bl = 0;
+        for (let k = 0; k < 16; k++) {
+          const q = order[k], sx = x + (q & 3) * O, sy = y + (q >> 2) * O, f = row[sy] + col[sx];
+          const tx = (sx + 2 * tile[f] - 255) % I, ty = (sy + 2 * tile[f + 1] - 255) % I;
+          let c0, c1, c2;
+          if (img) { const at = (ty * I + tx) * 3; c0 = img[at]; c1 = img[at + 1]; c2 = img[at + 2]; }
+          else { const h = tx * 3, v = ty * 3; c0 = (H[h] + V[v]) & 255; c1 = (H[h + 1] + V[v + 1]) & 255; c2 = (H[h + 2] + V[v + 2]) & 255; }
+          if (k === 0) { r = c0; g = c1; bl = c2; continue; }
+          const d0 = Math.abs(r - c0), d1 = Math.abs(g - c1), d2 = Math.abs(bl - c2);
+          r = fold(matrixValue(e00 * d0 + e01 * d1 + e02 * d2 + b0));
+          g = fold(matrixValue(e10 * d0 + e11 * d1 + e12 * d2 + b1));
+          bl = fold(matrixValue(e20 * d0 + e21 * d1 + e22 * d2 + b2));
+        }
+        const at = (last ? j : y * O + x) * 3; out[at] = r; out[at + 1] = g; out[at + 2] = bl;
+      }
+    });
+    img = out;
+  });
+  return Array.from({ length: READOUT_PARTS }, (_, j) => [img[j * 3], img[j * 3 + 1], img[j * 3 + 2]]);
+}
+
 export function outputValues(image, S, period = 17) {
   return Array.from({ length: READOUT_PARTS }, (_, j) => (image[j * S * 4] + image[j * S * 4 + 1] + image[j * S * 4 + 2]) % period);
 }

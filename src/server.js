@@ -2,8 +2,9 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
-import { puzzle as rasterPuzzle, candidateSvg } from './raster/puzzle.js';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { puzzle as rasterPuzzle, candidateSvg, challengePageOptions } from './raster/puzzle.js';
 import { renderResults, STAGE_BOX } from './raster/results.js';
 import { stageSizes } from './raster/model.js';
 
@@ -47,14 +48,16 @@ export function createPowServer({
     blocked.get(`client:${clientId(cookies)}`) ?? 0,
     blocked.get(`ip:${clientIp(req)}`) ?? 0,
   );
-  const passCookie = () => {
+  // A pass is valid only from the IP address that earned it, so a copied cookie does not
+  // work elsewhere. A visitor whose address changes solves a new challenge.
+  const passCookie = req => {
     const exp = Date.now() + passTtlMs;
-    return `pow_pass=${exp}.${sign(`pass:${exp}`)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${passTtlMs / 1000}`;
+    return `pow_pass=${exp}.${sign(`pass:${exp}:${clientIp(req)}`)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${passTtlMs / 1000}`;
   };
-  const hasPass = cookies => {
+  const hasPass = (req, cookies) => {
     const [exp, mac] = (cookies.pow_pass ?? '').split('.');
     if (!exp || !mac || Number(exp) < Date.now()) return false;
-    const want = sign(`pass:${exp}`);
+    const want = sign(`pass:${exp}:${clientIp(req)}`);
     return mac.length === want.length && crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(want));
   };
 
@@ -88,12 +91,11 @@ export function createPowServer({
       parts: new Map(), locked: false, solved: false, consumed: false, client,
       debug: debug ? { bits: new Map(), dpr: null, beacons: [], ua: req.headers['user-agent'] ?? '', timer: null } : null,
     });
-    const continueUrl = `/continue?c=${nonce}`;
+    // The image at /challenge/<nonce>.svg holds only what the page already inlines (every
+    // candidate's SVG), so it needs no authorization beyond a live challenge.
     const options = debug
-      ? { continueUrl, show: true, debugPrefix: `/dbg/${nonce}/` }
-      : { refresh: { delay: refreshDelaySec, url: continueUrl }, show };
-    // Shape image requests can omit cookies, so authorize only this asset with a bearer URL.
-    if (puzzle.renderImage) options.imageUrl = `/challenge/${nonce}/${sign(`image:${nonce}:${client}`)}.svg`;
+      ? { ...challengePageOptions(nonce), refresh: null, continueUrl: `/continue?c=${nonce}`, debugPrefix: `/dbg/${nonce}/` }
+      : challengePageOptions(nonce, { show, refreshDelaySec });
     const html = puzzle.renderPage(params, options);
     log('issued', nonce, debug ? '(debug page)' : '');
     send(req, res, 200, {
@@ -183,7 +185,7 @@ export function createPowServer({
       const receipt = crypto.randomBytes(18).toString('base64url');
       completed.set(receipt, { params: c.params, expires: Date.now() + passTtlMs, html: null });
       log('passed', nonce);
-      return send(req, res, 303, { location: '/', 'set-cookie': [passCookie(), `pow_result=${receipt}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${passTtlMs / 1000}`, 'pow_c=; Path=/; Max-Age=0'] });
+      return send(req, res, 303, { location: '/', 'set-cookie': [passCookie(req), `pow_result=${receipt}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${passTtlMs / 1000}`, 'pow_c=; Path=/; Max-Age=0'] });
     }
     if (c && !c.consumed && cookies.pow_c === nonce && clientId(cookies) === c.client) challenges.delete(nonce);
     log('retry', nonce);
@@ -201,14 +203,12 @@ export function createPowServer({
     const url = new URL(req.url, 'http://local');
     const cookies = parseCookies(req.headers.cookie);
     if (blockExpiry(req, cookies) > Date.now()) return sendBlocked(req, res);
-    const image = url.pathname.match(/^\/challenge\/([\w-]+)\/([\w-]+)\.svg$/);
+    const image = url.pathname.match(/^\/challenge\/([\w-]+)\.svg$/);
     if (image) {
-      const nonce = image[1], c = challenges.get(nonce);
+      const c = challenges.get(image[1]);
       if (!puzzle.renderImage || !c || c.consumed || c.locked || Date.now() >= c.expires) {
         return send(req, res, 404, {}, null);
       }
-      const got = Buffer.from(image[2]), want = Buffer.from(sign(`image:${nonce}:${c.client}`));
-      if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(req, res, 404, {}, null);
       // Firefox keeps separate image entries per fragment; let its HTTP cache reuse the bytes.
       // This caches only the public puzzle image, never a proof or verification response.
       const maxAge = Math.max(0, Math.ceil((c.expires - Date.now()) / 1000));
@@ -230,7 +230,7 @@ export function createPowServer({
     if (stage) {
       // The browser computes stage images; the server only writes the SVG. Only planted
       // candidates are shown in detail on the results page.
-      const result = hasPass(cookies) && completed.get(cookies.pow_result), n = Number(stage[1]), i = Number(stage[2]);
+      const result = hasPass(req, cookies) && completed.get(cookies.pow_result), n = Number(stage[1]), i = Number(stage[2]);
       const p = result && Date.now() < result.expires ? result.params : null;
       if (!p || !p.planted.includes(n) || i > stageSizes(p.size, p.frame).length) return send(req, res, 404, {}, null);
       return send(req, res, 200, { 'content-type': 'image/svg+xml; charset=utf-8' },
@@ -240,7 +240,7 @@ export function createPowServer({
     // not issue another challenge and replace the active page's pow_c cookie.
     if (url.pathname !== '/') return send(req, res, 404, {}, null);
     if (url.searchParams.has('debug')) return issueChallenge(req, res, { debug: true });
-    if (!hasPass(cookies)) return issueChallenge(req, res, { show: url.searchParams.get('show') !== '0' });
+    if (!hasPass(req, cookies)) return issueChallenge(req, res, { show: url.searchParams.get('show') !== '0' });
     const result = completed.get(cookies.pow_result);
     if (result && Date.now() < result.expires) {
       result.html ??= Buffer.from(renderResults(result.params));
@@ -253,13 +253,15 @@ export function createPowServer({
   return server;
 }
 
-// POW_SECRET (hex) keeps the secret across restarts; POW_POOL names a pool file from
-// tools/generate-pool.mjs made with that secret.
+// POW_SECRET (hex) keeps the secret across restarts; POW_POOL names a pool directory
+// from tools/generate-pool.mjs made with that secret.
 function configuredServer() {
   const secret = process.env.POW_SECRET ? Buffer.from(process.env.POW_SECRET, 'hex') : undefined;
   if (process.env.POW_POOL && !secret) throw new Error('POW_POOL needs the POW_SECRET it was generated with');
+  // A pool is a directory from tools/generate-pool.mjs; this server uses its entry.json files.
   const pool = process.env.POW_POOL
-    ? readFileSync(process.env.POW_POOL, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    ? readdirSync(process.env.POW_POOL).filter(name => existsSync(path.join(process.env.POW_POOL, name, 'entry.json')))
+      .map(name => JSON.parse(readFileSync(path.join(process.env.POW_POOL, name, 'entry.json'), 'utf8')))
     : null;
   return createPowServer({ secret, pool, log: (...a) => console.log(new Date().toISOString(), ...a) });
 }

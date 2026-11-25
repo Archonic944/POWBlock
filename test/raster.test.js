@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
-import { evaluateCandidate as evaluateJs, finalImage, compute, stageSizes, READOUT_PARTS } from '../src/raster/model.js';
+import { evaluateCandidate as evaluateJs, finalImage, finalColors, compute, stageSizes, READOUT_PARTS } from '../src/raster/model.js';
 import { nativeBinary, nativeColors } from '../src/raster/native.js';
 import { STAGE_BOX } from '../src/raster/results.js';
 import { createPowServer, puzzles } from '../src/server.js';
@@ -42,7 +42,7 @@ const beacon = (base, nonce, n, j, cookie) => fetch(`${base}/pow/${nonce}/${n}-$
 const cont = (base, nonce, cookie) => fetch(`${base}/continue?c=${nonce}`, { headers: { cookie }, redirect: 'manual' });
 const passed = res => /pow_pass=\d+\./.test(res.headers.get('set-cookie') ?? '');
 
-test('native evaluator agrees with the JavaScript model', () => {
+test('native and fast evaluators agree with the JavaScript model', () => {
   assert.ok(nativeBinary(), 'a C compiler is needed for the native evaluator');
   for (const size of [128, 1088]) {
     const config = { size, candidates: 4 };
@@ -50,8 +50,9 @@ test('native evaluator agrees with the JavaScript model', () => {
     assert.deepEqual(p.planted, q.planted);
     const colors = nativeColors(p, p.cands);
     p.cands.forEach((cand, n) => {
-      const { image } = compute(p, cand);
-      assert.deepEqual(colors[n], Array.from({ length: 4 }, (_, j) => [...image.subarray(j * p.size * 4, j * p.size * 4 + 3)]));
+      const { image } = compute(p, cand), reference = Array.from({ length: 4 }, (_, j) => [...image.subarray(j * p.size * 4, j * p.size * 4 + 3)]);
+      assert.deepEqual(colors[n], reference);
+      assert.deepEqual(finalColors(p, cand), reference, 'fast evaluator');
       assert.deepEqual(evaluateCandidate(p, cand).heights, evaluateJs(q, q.cands[n]).heights);
     });
   }
@@ -130,7 +131,14 @@ test('a claim needs every beacon of a candidate, and a false complete claim lock
 
     const b = await fetchChallenge(base);
     for (const n of b.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, b.nonce, n, j, b.cookie);
-    assert.equal(passed(await cont(base, b.nonce, b.cookie)), true, 'all beacons of all planted candidates pass');
+    const pass = await cont(base, b.nonce, b.cookie);
+    assert.equal(passed(pass), true, 'all beacons of all planted candidates pass');
+    // The pass is tied to the IP address that earned it; ::1 and 127.0.0.1 differ.
+    const passCookie = pass.headers.getSetCookie().find(c => c.startsWith('pow_pass=')).split(';')[0], port = new URL(base).port;
+    const titles = await Promise.all([`http://127.0.0.1:${port}/`, `http://[::1]:${port}/`].map(async u => {
+      const res = await fetch(u, { headers: { cookie: passCookie }, redirect: 'manual' }); return (await res.text()).match(/<title>([^<]*)/)[1];
+    }));
+    assert.equal(titles.filter(t => t === 'Welcome').length, 1, `a pass works only from its own IP address: ${titles}`);
 
     const c = await fetchChallenge(base);
     const unplanted = Array.from({ length: c.params.candidates }, (_, i) => i + 1).find(n => !c.params.planted.includes(n) && !hits(c.params, n));
@@ -142,24 +150,18 @@ test('a claim needs every beacon of a candidate, and a false complete claim lock
   }
 });
 
-test('forged and cross-nonce image tokens are rejected', async () => {
+test('the challenge image is served only for a live challenge', async () => {
   const config = { size: 128, candidates: 2 };
   const { server, base } = await startServer({ config });
   try {
-    const a = await fetchChallenge(base, { config }), b = await fetchChallenge(base, { config });
-    const url = a.html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1], token = url.split('/').at(-1).slice(0, -4);
-    for (const path of [
-      url.replace(token, (token[0] === 'A' ? 'B' : 'A') + token.slice(1)),
-      url.replace(`/${a.nonce}/`, `/${b.nonce}/`),
-      url.replace(token, ''),
-    ]) {
+    const a = await fetchChallenge(base, { config });
+    const url = a.html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1];
+    assert.equal(url, `/challenge/${a.nonce}.svg`);
+    for (const [path, status] of [[url, 200], ['/challenge/not-a-nonce.svg', 404]]) {
       const res = await fetch(base + path);
-      assert.equal(res.status, 404, path);
+      assert.equal(res.status, status, path);
       await res.arrayBuffer();
     }
-    const res = await fetch(base + url);
-    assert.equal(res.status, 200, 'the genuine token still works');
-    await res.arrayBuffer();
   } finally { server.close(); }
 });
 
