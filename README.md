@@ -108,3 +108,9 @@ Under that model, there is a 0.0012% chance that **each** puzzle hits by chance.
 - **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. The puzzle is designed to give the same answer across different browsers. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring powblock to be updated. It's possible that powblock will stop working if it is not updated for a few years.
 - **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with powblock's default configuration, bots can just declare one out of the 41 puzzles as the hit, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the client identity and IP for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
 - **Doesn't work in Tor Safest:** I originally wanted to make a proof of work that worked in Tor's Safest configuration, the gold standard for secure browsing. The configuration disables JavaScript, but what I didn't realize is it also disables SVG rendering. Oh well. On the bright side, Tor has its own no-JS cryptographic proof of work for onion services [built into the protocol](https://spec.torproject.org/hspow-spec/). Security conscious users might choose to not render SVGs anyway, so a more broadly compatible POW is still an avenue for future research.
+
+## Pooling
+
+By default, challenges are generated on the fly, with a new one generating every time a request is sent. You can instead have the server select from a "pool" of challenges to save CPU time.
+
+It takes 10-15ms to generate a challenge (native C implementation) or 30-40ms with the JS version. Those times are on my Apple M3 chip. In a practical scenario, you would probably want to pre-generate a pool of challenges.
