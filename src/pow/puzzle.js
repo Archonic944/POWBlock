@@ -29,11 +29,16 @@ const region = (x, y, w, h) => `x="${x}" y="${y}" width="${w}" height="${h}"`;
 const foldTransfer = (input, result, crop) => `<feComponentTransfer in="${input}" ${crop} result="${result}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`;
 const filterElement = (p, id, body) => `<filter id="${id}" filterUnits="userSpaceOnUse" ${region(0, 0, p.size, p.size)} color-interpolation-filters="sRGB">${body}</filter>`;
 
+// Pseudorandom values for one nonce: an AES-256-CTR keystream keyed by
+// HMAC(secret, label:nonce), read four bytes at a time. One HMAC per puzzle instead of
+// one per eight values keeps deriving a puzzle cheap.
+const ZEROS = Buffer.alloc(4096);
 function stream(secret, nonce, label) {
-  let counter = 0, buf = Buffer.alloc(0);
+  const cipher = crypto.createCipheriv('aes-256-ctr', crypto.createHmac('sha256', secret).update(`${label}:${nonce}`).digest(), Buffer.alloc(16));
+  let buf = null, at = ZEROS.length;
   return max => {
-    if (buf.length < 4) buf = Buffer.concat([buf, crypto.createHmac('sha256', secret).update(`${label}:${nonce}:${counter++}`).digest()]);
-    const v = buf.readUInt32BE(0); buf = buf.subarray(4); return v % max;
+    if (at === ZEROS.length) { buf = cipher.update(ZEROS); at = 0; }
+    const v = buf.readUInt32BE(at); at += 4; return v % max;
   };
 }
 
