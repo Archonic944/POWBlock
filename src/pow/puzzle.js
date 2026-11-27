@@ -107,18 +107,23 @@ export function evaluateColors(p, cands) {
 }
 const plantedColors = (p, colors) => Object.fromEntries(p.planted.map((n, k) => [n, colors[k]]));
 
-export function deriveParams(secret, nonce, overrides = {}) {
+// The puzzle for a nonce. Planting evaluates the planted candidates, which is the one
+// costly step; an answer saved from an earlier derivation (answerBytes) skips it.
+export function deriveParams(secret, nonce, overrides = {}, answer = null) {
   const p = { ...DEFAULTS, ...overrides, nonce };
   shared(p);
   const next = stream(secret, nonce, 'raster');
   p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
-  plant(p, stream(secret, nonce, 'plant'));
+  plant(p, stream(secret, nonce, 'plant'), answer);
   return p;
 }
 // Pre-generated challenges are numbered; their nonces come from the index and the
 // secret, so a server can pick a random index without a list, and nobody without the
 // secret can predict a nonce.
 export const poolNonce = (secret, index) => crypto.createHmac('sha256', secret).update(`pool:${index}`).digest('base64url').slice(0, 12);
+// The planted candidates' final colors, in candidate order: 12 bytes per planted candidate.
+export const ANSWER_BYTES_PER_PLANTED = READOUT_PARTS * 3;
+export const answerBytes = p => Uint8Array.from(p.planted.flatMap(n => p.colors[n].flat()));
 // How a challenge page is served. The server and the pool generator share this, so a
 // pre-generated page is byte-identical to one rendered on request.
 export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
@@ -139,15 +144,17 @@ export function restoreParams(secret, entry, overrides = {}) {
   p.plantEvaluations = entry.colors ? 0 : p.planted.length;
   return p;
 }
-function plant(p, next) {
+function plant(p, next, answer) {
   const order = Array.from({ length: p.candidates }, (_, i) => i + 1);
   for (let i = order.length - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
   const plantedOrder = order.slice(0, p.plantedCount);
-  // Keep the planted colors: the results page shows them without evaluating again.
-  const colors = evaluateColors(p, plantedOrder.map(n => p.cands[n - 1]));
-  p.offsets = [[], ...Array.from({ length: p.candidates }, () => Array.from({ length: READOUT_PARTS }, () => next(p.period)))];
   p.planted = [...plantedOrder].sort((a, b) => a - b);
-  p.plantEvaluations = p.planted.length;
+  if (answer && answer.length !== p.plantedCount * ANSWER_BYTES_PER_PLANTED) throw new Error('the answer does not match the puzzle parameters');
+  const saved = n => { const at = p.planted.indexOf(n) * ANSWER_BYTES_PER_PLANTED; return Array.from({ length: READOUT_PARTS }, (_, j) => [...answer.subarray(at + j * 3, at + j * 3 + 3)]); };
+  // Keep the planted colors: the results page shows them without evaluating again.
+  const colors = answer ? plantedOrder.map(saved) : evaluateColors(p, plantedOrder.map(n => p.cands[n - 1]));
+  p.offsets = [[], ...Array.from({ length: p.candidates }, () => Array.from({ length: READOUT_PARTS }, () => next(p.period)))];
+  p.plantEvaluations = answer ? 0 : p.planted.length;
   p.colors = plantedColors(p, p.planted.map(n => colors[plantedOrder.indexOf(n)]));
   plantedOrder.forEach((n, k) => { p.offsets[n] = colors[k].map(rgb => (rgb[0] + rgb[1] + rgb[2]) % p.period + 1).map(h => h % p.period); });
 }
