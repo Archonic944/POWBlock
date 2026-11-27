@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { deriveParams, renderPage, beacons } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage, beacons } from '../src/pow/puzzle.js';
 const p = deriveParams('demo-secret', 'nonce1');
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1400, height: 1200 } });

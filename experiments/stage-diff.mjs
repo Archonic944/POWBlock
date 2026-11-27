@@ -4,8 +4,8 @@
 // Builds partial chains (source, +displacement, +blend, +matrix, second round...) and
 // reads back RGB through a canvas. All stages are opaque, so readback is exact.
 import * as pw from 'playwright';
-import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { sourcePixels } from '../src/raster/model.js';
+import { deriveParams, candidateSvg } from '../src/pow/puzzle.js';
+import { sourcePixels } from '../src/pow/model.js';
 
 const T = 128;
 const p = deriveParams('probe', 'x'), cand = p.cands[0];

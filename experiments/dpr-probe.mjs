@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { deriveParams, renderPage, beacons } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage, beacons } from '../src/pow/puzzle.js';
 const p = deriveParams('demo-secret', 'nonce-dpr');
 const expected = p.planted.map(n => [n, beacons(p, n)]);
 const browser = await chromium.launch();

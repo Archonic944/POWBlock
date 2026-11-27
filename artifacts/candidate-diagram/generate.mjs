@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { crc32, deflateSync } from 'node:zlib';
-import { deriveParams, candidateSvg } from '../../src/raster/puzzle.js';
-import { compute, fieldPixels, stageSizes, finalImage } from '../../src/raster/model.js';
+import { deriveParams, candidateSvg } from '../../src/pow/puzzle.js';
+import { compute, fieldPixels, stageSizes, finalImage } from '../../src/pow/model.js';
 import { chromium } from 'playwright';
 
 const dir = new URL('./', import.meta.url);

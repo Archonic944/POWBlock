@@ -4,7 +4,7 @@
 //   node experiments/engine-validate.mjs <engine> [dpr ...]
 // where <engine> is chromium, firefox, webkit (Playwright) or ff:<path to firefox>.
 import { launch } from './engines.mjs';
-import { deriveParams, renderPage, beacons, evaluateCandidate } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage, beacons, evaluateCandidate } from '../src/pow/puzzle.js';
 import { createPowServer, puzzles } from '../src/server.js';
 
 const [name, ...dprs] = process.argv.slice(2);

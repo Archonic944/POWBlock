@@ -2,8 +2,8 @@
 // integer model. Every pixel's alpha and each opaque pixel's RGB must agree.
 // Usage: node experiments/stage-probe.mjs [chromium|firefox|webkit|ff:<path> ...]
 import { launch, readSvg } from './engines.mjs';
-import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { compute, finalImage, stageSizes } from '../src/raster/model.js';
+import { deriveParams, candidateSvg } from '../src/pow/puzzle.js';
+import { compute, finalImage, stageSizes } from '../src/pow/model.js';
 
 const T = 128;
 const p = deriveParams('probe', 'x', { size: T, candidates: 1 }), cand = p.cands[0];

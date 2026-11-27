@@ -2,9 +2,9 @@
 // These measurements check a finite sample; they are not a cryptographic bound.
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { candidateSpec, DEFAULTS, MATRIX } from '../src/raster/puzzle.js';
-import { fieldPixels, sourcePixels, stageSizes, OUTPUT_ORDERS } from '../src/raster/model.js';
-import { nativeBatch, nativeBinary } from '../src/raster/native.js';
+import { candidateSpec, DEFAULTS, MATRIX } from '../src/pow/puzzle.js';
+import { fieldPixels, sourcePixels, stageSizes, OUTPUT_ORDERS } from '../src/pow/model.js';
+import { nativeBatch, nativeBinary } from '../src/pow/native.js';
 
 const args = process.argv.slice(2), checkPairs = args.includes('--pairs');
 const numbers = args.filter(arg => arg !== '--pairs'), count = Number(numbers[0] ?? 1000);

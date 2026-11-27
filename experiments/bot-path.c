@@ -22,7 +22,7 @@
 // Input: the native evaluator's (eval.c); run with
 //   node experiments/bot-input.mjs 60 | ./bot-path
 #define main eval_main
-#include "../src/raster/eval.c"
+#include "../src/pow/eval.c"
 #undef main
 #include <time.h>
 

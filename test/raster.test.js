@@ -2,10 +2,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/raster/puzzle.js';
-import { evaluateCandidate as evaluateJs, finalImage, finalColors, compute, stageSizes, READOUT_PARTS } from '../src/raster/model.js';
-import { nativeBinary, nativeColors } from '../src/raster/native.js';
-import { STAGE_BOX } from '../src/raster/results.js';
+import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/pow/puzzle.js';
+import { evaluateCandidate as evaluateJs, finalImage, finalColors, compute, stageSizes, READOUT_PARTS } from '../src/pow/model.js';
+import { nativeBinary, nativeColors } from '../src/pow/native.js';
+import { STAGE_BOX } from '../src/pow/results.js';
 import { createPowServer, puzzles } from '../src/server.js';
 
 const SECRET = 'raster-test';

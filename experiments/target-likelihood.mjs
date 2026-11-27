@@ -6,8 +6,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { DEFAULTS, MATRIX, candidateSpec, deriveParams, evaluateCandidate } from '../src/raster/puzzle.js';
-import { nativeBatch, nativeBinary } from '../src/raster/native.js';
+import { DEFAULTS, MATRIX, candidateSpec, deriveParams, evaluateCandidate } from '../src/pow/puzzle.js';
+import { nativeBatch, nativeBinary } from '../src/pow/native.js';
 
 const P = 17, K = 41, PAIRS = [[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]];
 const key = a => a.reduce((n, v) => n * P + v, 0);
@@ -103,7 +103,7 @@ async function main() {
   if(!nativeBinary())throw Error('a native compiler is required');
   const p={...DEFAULTS,matrix:MATRIX},samples={};let elapsed=performance.now();
   const fingerprint=crypto.createHash('sha256');
-  for(const file of ['puzzle.js','model.js','native.js','eval.c'])fingerprint.update(fs.readFileSync(new URL(`../src/raster/${file}`,import.meta.url)));
+  for(const file of ['puzzle.js','model.js','native.js','eval.c'])fingerprint.update(fs.readFileSync(new URL(`../src/pow/${file}`,import.meta.url)));
   const implementation=fingerprint.digest('hex');
   for(const [split,count] of Object.entries({train,validation,test})) {
     const file=`${out}-${split}-${count}.json`;

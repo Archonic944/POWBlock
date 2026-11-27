@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { launch } from './engines.mjs';
-import { puzzle, deriveParams, poolEntry, evaluateBatch } from '../src/raster/puzzle.js';
+import { puzzle, deriveParams, poolEntry, evaluateBatch } from '../src/pow/puzzle.js';
 import { createPowServer } from '../src/server.js';
 
 const [engine = 'safari', ...ratios] = process.argv.slice(2);

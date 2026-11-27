@@ -1,8 +1,8 @@
 // Which pieces of the raster puzzle does each engine support, and does its filter
 // raster match the model? Usage: node experiments/engine-probe.mjs [chromium|firefox|webkit ...]
 import * as pw from 'playwright';
-import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { finalImage, shapeAlpha } from '../src/raster/model.js';
+import { deriveParams, candidateSvg } from '../src/pow/puzzle.js';
+import { finalImage, shapeAlpha } from '../src/pow/model.js';
 
 const probes = {
   'style query on registered length': `<style>@property --w{syntax:"<length>";inherits:false;initial-value:-1px}

@@ -1,8 +1,8 @@
 // Usage: node experiments/readout-probe.mjs [chromium|webkit|ff:<path> ...]
 import assert from 'node:assert/strict';
 import { launch } from './engines.mjs';
-import { deriveParams, readoutFilter } from '../src/raster/puzzle.js';
-import { READOUT_PARTS } from '../src/raster/model.js';
+import { deriveParams, readoutFilter } from '../src/pow/puzzle.js';
+import { READOUT_PARTS } from '../src/pow/model.js';
 
 const p = deriveParams('readout-probe', 'bytes', { size: 128, candidates: 1 });
 const cases = [], residues = new Set();

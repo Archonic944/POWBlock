@@ -4,9 +4,9 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { puzzle as rasterPuzzle, candidateSvg, challengePageOptions } from './raster/puzzle.js';
-import { renderResults, STAGE_BOX } from './raster/results.js';
-import { stageSizes } from './raster/model.js';
+import { puzzle as rasterPuzzle, candidateSvg, challengePageOptions } from './pow/puzzle.js';
+import { renderResults, STAGE_BOX } from './pow/results.js';
+import { stageSizes } from './pow/model.js';
 
 export const puzzles = { raster: rasterPuzzle };
 const newNonce = () => crypto.randomBytes(9).toString('base64url');

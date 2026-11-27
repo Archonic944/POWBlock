@@ -3,7 +3,7 @@
 // engines cache rasterized SVG images, and a real puzzle never repeats one.
 // Usage: node experiments/client-cost.mjs <engine> [candidates]
 import { launch } from './engines.mjs';
-import { deriveParams, renderPage } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage } from '../src/pow/puzzle.js';
 const browser = await launch(process.argv[2]); const page = await browser.newPage();
 const ts = []; let p;
 for (let i = 0; i < 3; i++) {

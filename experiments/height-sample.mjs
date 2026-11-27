@@ -1,6 +1,6 @@
 // Usage: node experiments/height-sample.mjs <count> <out.json>
 import fs from 'node:fs';
-import { deriveParams, candidateSpec, evaluateBatch } from '../src/raster/puzzle.js';
+import { deriveParams, candidateSpec, evaluateBatch } from '../src/pow/puzzle.js';
 import crypto from 'node:crypto';
 const [count, out] = process.argv.slice(2);
 const p = deriveParams('sample', 'base', { candidates: 1, plantedCount: 1 });

@@ -5,8 +5,8 @@ import { chromium } from 'playwright';
 // CHROME_CHANNEL=chrome tests the installed Google Chrome, CHROME_PATH a given binary;
 // otherwise Playwright's bundled Chromium is used.
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
-import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js';
-import { finalImage, evaluateCandidate } from '../src/raster/model.js';
+import { deriveParams, candidateSvg, renderPage } from '../src/pow/puzzle.js';
+import { finalImage, evaluateCandidate } from '../src/pow/model.js';
 
 const count = Number(process.argv[2] ?? 3);
 const browser = await chromium.launch(launchOptions());

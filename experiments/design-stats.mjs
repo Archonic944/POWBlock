@@ -1,5 +1,5 @@
 // Usage: node experiments/design-stats.mjs [candidates]
-import { deriveParams, evaluateCandidate } from '../src/raster/puzzle.js';
+import { deriveParams, evaluateCandidate } from '../src/pow/puzzle.js';
 const N = Number(process.argv[2] ?? 120);
 const hs = [];
 for (let i = 0; hs.length < N; i++) {

@@ -4,8 +4,8 @@
 // should sit at row k with that x. Also reads the full-size raster through a canvas.
 // Usage: node experiments/shape-edge.mjs <engine>
 import { launch, readSvg } from './engines.mjs';
-import { deriveParams, candidateSvg, renderPage } from '../src/raster/puzzle.js';
-import { finalImage, rightmost, shapeAlpha } from '../src/raster/model.js';
+import { deriveParams, candidateSvg, renderPage } from '../src/pow/puzzle.js';
+import { finalImage, rightmost, shapeAlpha } from '../src/pow/model.js';
 const browser = await launch(process.argv[2]);
 const page = await browser.newPage();
 const p = deriveParams('validate', 'r0');

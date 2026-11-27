@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { deriveParams, renderPage } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage } from '../src/pow/puzzle.js';
 const p = deriveParams('demo-secret', 'nonce-dpr');
 const browser = await chromium.launch();
 const rows = async (dpr, css) => {

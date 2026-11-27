@@ -5,8 +5,8 @@
 // Any browser can screenshot it; screenshot-check.py compares. No script in the page.
 // Usage: node experiments/screenshot-probe.mjs <outdir>
 import fs from 'node:fs';
-import { deriveParams, candidateSvg } from '../src/raster/puzzle.js';
-import { sourcePixels } from '../src/raster/model.js';
+import { deriveParams, candidateSvg } from '../src/pow/puzzle.js';
+import { sourcePixels } from '../src/pow/model.js';
 
 const out = process.argv[2];
 fs.mkdirSync(out, { recursive: true });

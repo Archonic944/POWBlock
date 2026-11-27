@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { deriveParams, renderPage } from '../src/raster/puzzle.js';
+import { deriveParams, renderPage } from '../src/pow/puzzle.js';
 deriveParams('cost', 'warm');  // seeds the decoy pool and builds the native evaluator
 const ts = [];
 for (let i = 0; i < 5; i++) { const t0 = performance.now(); deriveParams('cost', `n${i}`); ts.push(performance.now() - t0); }

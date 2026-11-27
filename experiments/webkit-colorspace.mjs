@@ -4,8 +4,8 @@
 // Renders the flood map + first displacement in variants and compares with the model.
 // Usage: node experiments/webkit-colorspace.mjs <engine>
 import { launch, readSvg } from './engines.mjs';
-import { deriveParams, candidateSvg, floodMap } from '../src/raster/puzzle.js';
-import { sourcePixels } from '../src/raster/model.js';
+import { deriveParams, candidateSvg, floodMap } from '../src/pow/puzzle.js';
+import { sourcePixels } from '../src/pow/model.js';
 const T = 128, p = deriveParams('probe', 'x'), cand = p.cands[0], small = { ...p, size: T };
 const src = sourcePixels(cand, T, p.frame);
 const want = new Uint8Array(T * T * 4);

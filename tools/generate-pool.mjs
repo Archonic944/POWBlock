@@ -1,5 +1,5 @@
 // Generates a pool of puzzles in parallel, one worker per core, as JSON lines (one pool
-// entry per line, see poolEntry in src/raster/puzzle.js). Serve it with
+// entry per line, see poolEntry in src/pow/puzzle.js). Serve it with
 //   POW_SECRET=<hex> POW_POOL=<file> node src/server.js
 // The pool is as sensitive as the secret: whoever holds it knows every answer, and the
 // server serves each entry once.
@@ -14,7 +14,7 @@ if (isMainThread) {
   const [count, out, workers = os.availableParallelism()] = process.argv.slice(2);
   if (!process.env.POW_SECRET || !count || !out) throw new Error('usage: POW_SECRET=<hex> node tools/generate-pool.mjs <count> <out file> [workers]');
   // Build the native evaluator once before the workers start, so they do not race to.
-  const { nativeBinary } = await import('../src/raster/native.js');
+  const { nativeBinary } = await import('../src/pow/native.js');
   nativeBinary();
   const total = Number(count), stream = fs.createWriteStream(out);
   let done = 0, next = 0;
@@ -34,7 +34,7 @@ if (isMainThread) {
   const s = (performance.now() - t0) / 1000;
   console.log(`${total} puzzles in ${s.toFixed(1)} s (${(1000 * s / total).toFixed(1)} ms each across ${Math.min(Number(workers), total)} workers)`);
 } else {
-  const { deriveParams, poolEntry } = await import('../src/raster/puzzle.js');
+  const { deriveParams, poolEntry } = await import('../src/pow/puzzle.js');
   const secret = Buffer.from(workerData.secret, 'hex');
   parentPort.on('message', nonce => {
     if (nonce === null) return process.exit(0);

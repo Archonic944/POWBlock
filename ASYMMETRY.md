@@ -267,7 +267,7 @@ rasters and costs nothing after the first; the chain must be rooted in the drawn
 element. Skia does not memoize intermediate results, so a stage may reference an
 earlier result only once, except for leaves; `in2="SourceGraphic"` is free.
 
-The puzzle in `src/raster/` runs 8 rounds of displacement, difference blend and
+The puzzle in `src/pow/` runs 8 rounds of displacement, difference blend and
 color matrix over 512 x 512 pixels. Chromium spends about 60 ms per candidate, 27
 ns per pixel and round; the native model (`bot-chain2.c`, clang -O3) needs 5.1 to
 6.4 ns per pixel and round, 11 to 13 ms per candidate. That is an edge of 4.6 to

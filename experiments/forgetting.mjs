@@ -6,8 +6,8 @@
 // alpha values that differ. A contracting design changes almost none, which would let a
 // bot skip early rounds by starting from any guess.
 // Usage: node experiments/forgetting.mjs
-import { deriveParams } from '../src/raster/puzzle.js';
-import { sourcePixels, alphaOf, matrixValue, fold } from '../src/raster/model.js';
+import { deriveParams } from '../src/pow/puzzle.js';
+import { sourcePixels, alphaOf, matrixValue, fold } from '../src/pow/model.js';
 
 const T = 160;
 function chain(src, first, S, matrices) {

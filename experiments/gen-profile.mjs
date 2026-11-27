@@ -1,5 +1,5 @@
 // Usage: node experiments/gen-profile.mjs [puzzles]
-import { deriveParams } from '../src/raster/puzzle.js';
+import { deriveParams } from '../src/pow/puzzle.js';
 const count = Number(process.argv[2] ?? 10);
 deriveParams('profile', 'warm');  // seeds the decoy pool and builds the native evaluator
 const ts = [];

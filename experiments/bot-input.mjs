@@ -1,6 +1,6 @@
 // Usage: node experiments/bot-input.mjs [count] | ./bot-path
-import { deriveParams } from '../src/raster/puzzle.js';
-import { nativeInput } from '../src/raster/native.js';
+import { deriveParams } from '../src/pow/puzzle.js';
+import { nativeInput } from '../src/pow/native.js';
 const count = Number(process.argv[2] ?? 60), secret = process.env.SECRET ?? 'bot-s1';
 const cands = []; let p = null;
 for (let i = 0; cands.length < count; i++) { const q = deriveParams(secret, `b${i}`); p ??= q; cands.push(...q.cands); }
