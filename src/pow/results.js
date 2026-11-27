@@ -1,5 +1,5 @@
 import { stageSizes, READOUT_PARTS } from './model.js';
-import { PAST_INTRO_COPY, TILE_COPY, sizeCondition } from './puzzle.js';
+import { PAST_INTRO_COPY, TILE_COPY, sizeCondition, containerName } from './puzzle.js';
 
 // Stage images are drawn at exactly this size (see candidateSvg's box), never scaled.
 export const STAGE_BOX = 128;
@@ -56,7 +56,7 @@ function sizeQuerySnippet(p, n, magic) {
   return codeBlock('Size queries', p.offsets[n].flatMap((r, j) => [
     ...(j ? [''] : []),
     tok('c', `/* row ${j + 1}: magic number ${magic[j]}, height ${magic[j] + 1}px */`),
-    `${tok('k', '@container')} ${tok('n', `q${r}`)} ${highlightCondition(sizeCondition(p, r))} ${tok('p', '{')}`,
+    `${tok('k', '@container')} ${tok('n', containerName(r))} ${highlightCondition(sizeCondition(p, r))} ${tok('p', '{')}`,
     `  ${tok('n', 'r-x')} ${tok('p', '{')} ${tok('f', 'background-image')}${tok('p', ':')} ${tok('u', 'var')}${tok('p', '(')}--b${tok('p', ')')}${tok('p', ';')} ${tok('p', '}')}`,
     tok('p', '}'),
   ]));

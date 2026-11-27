@@ -25,6 +25,22 @@ export const MATRIX = [
 const q = BIAS_FRACTION / 255;
 export const FOLD_TABLE = [1 + q, 0.5 + q, 1 + q].map(x => +x.toFixed(9)).join(' ');
 const matrixValues = m => m.map(x => +x.toFixed(9)).join(' ');
+// Every value that differs between challenges goes through slot(), which writes it at
+// a fixed width (leading zeros are valid in SVG and CSS numbers). All challenges of one
+// configuration then have the same layout, byte for byte, apart from these values,
+// which is what template.js relies on. While a template is built, slot() also marks
+// each value. challengePageValues() and imageValues() list them in the same order.
+export const NONCE_LENGTH = 12;
+const marking = { on: false };
+function slot(value, width) {
+  const text = typeof value === 'number' ? String(value).padStart(width, '0') : String(value);
+  if (text.length !== width) throw new Error(`${value} does not take exactly ${width} characters`);
+  return marking.on ? `\x01${text}\x02` : text;
+}
+const pos = v => slot(v, 2), nonceSlot = v => slot(v, NONCE_LENGTH);
+export const containerName = r => `q${String(r).padStart(2, '0')}`;
+export function markSlots(render) { marking.on = true; try { return render(); } finally { marking.on = false; } }
+const rgb = c => `rgb(${slot(c[0], 3)},${slot(c[1], 3)},${slot(c[2], 3)})`;
 const region = (x, y, w, h) => `x="${x}" y="${y}" width="${w}" height="${h}"`;
 const foldTransfer = (input, result, crop) => `<feComponentTransfer in="${input}" ${crop} result="${result}">${['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${FOLD_TABLE}"/>`).join('')}</feComponentTransfer>`;
 const filterElement = (p, id, body) => `<filter id="${id}" filterUnits="userSpaceOnUse" ${region(0, 0, p.size, p.size)} color-interpolation-filters="sRGB">${body}</filter>`;
@@ -106,7 +122,7 @@ export const poolNonce = (secret, index) => crypto.createHmac('sha256', secret).
 // How a challenge page is served. The server and the pool generator share this, so a
 // pre-generated page is byte-identical to one rendered on request.
 export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
-  ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonce}` }, show, imageUrl: `/challenge/${nonce}.svg` });
+  ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonceSlot(nonce)}` }, show, imageUrl: `/challenge/${nonceSlot(nonce)}.svg` });
 export function poolEntry(p) {
   return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), colors: p.planted.map(n => p.colors[n]) };
 }
@@ -146,28 +162,28 @@ export const readings = (p, n) => evaluateCandidate(p, p.cands[n - 1]).heights;
 // escaping. The SVG text stays readable and compresses well.
 const DATA_URL_ESCAPES = { '%': '%25', '#': '%23', '"': "'" };
 export const svgDataUrl = svg => 'data:image/svg+xml,' + svg.replace(/[%#"]/g, c => DATA_URL_ESCAPES[c]);
-const rectsOf = pat => pat.rects.map(r => `<rect ${region(r.x, r.y, r.w, r.h)} fill="rgb(${r.c.join(',')})"/>`).join('');
+const rectsOf = pat => pat.rects.map(r => `<rect ${region(r.x, r.y, r.w, r.h)} fill="${rgb(r.c)}"/>`).join('');
 
 // A flood-built pattern stays untainted, which is required for displacement maps in
 // Firefox and WebKit. Its cell divides every stage on which it is used.
 export function floodMap(pat, side) {
   let body = '', nodes = [];
   pat.rects.forEach((r, k) => {
-    body += `<feFlood ${region(pat.dx + r.x, pat.dy + r.y, r.w, r.h)} flood-color="rgb(${r.c.join(',')})" result="m${k}"/>`;
+    body += `<feFlood ${region(pos(pat.dx + r.x), pos(pat.dy + r.y), r.w, r.h)} flood-color="${rgb(r.c)}" result="m${k}"/>`;
     nodes.push(`<feMergeNode in="m${k}"/>`);
   });
-  return body + `<feMerge ${region(pat.dx, pat.dy, pat.w, pat.h)} result="cell">${nodes.join('')}</feMerge>` +
+  return body + `<feMerge ${region(pos(pat.dx), pos(pat.dy), pat.w, pat.h)} result="cell">${nodes.join('')}</feMerge>` +
     `<feTile in="cell" ${region(0, 0, side, side)} result="map"/>`;
 }
 function floodStripes(pat, id, side) {
   const col = pat.h === 1;
   let body = '', nodes = [];
   pat.rects.forEach((r, k) => {
-    const box = col ? region(pat.dx + r.x, 0, 1, side) : region(0, pat.dy + r.y, side, 1);
-    body += `<feFlood ${box} flood-color="rgb(${r.c.join(',')})" result="${id}${k}"/>`;
+    const box = col ? region(pos(pat.dx + r.x), 0, 1, side) : region(0, pos(pat.dy + r.y), side, 1);
+    body += `<feFlood ${box} flood-color="${rgb(r.c)}" result="${id}${k}"/>`;
     nodes.push(`<feMergeNode in="${id}${k}"/>`);
   });
-  const box = col ? region(pat.dx, 0, pat.w, side) : region(0, pat.dy, side, pat.h);
+  const box = col ? region(pos(pat.dx), 0, pat.w, side) : region(0, pos(pat.dy), side, pat.h);
   return body + `<feMerge ${box} result="${id}cell">${nodes.join('')}</feMerge>` +
     `<feTile in="${id}cell" ${region(0, 0, side, side)} result="${id}"/>`;
 }
@@ -275,8 +291,37 @@ export function candidateSvg(p, cand, { stages = Infinity, box = null } = {}) {
     body = `<g filter="url(#resize-y)"><g filter="url(#resize-x)">${body}</g></g>`;
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges"><defs>` +
-    `<pattern id="s" width="${pat.w}" height="${pat.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${pat.dx} ${pat.dy})">${rectsOf(pat)}</pattern>` +
+    `<pattern id="s" width="${pat.w}" height="${pat.h}" patternUnits="userSpaceOnUse" patternTransform="translate(${pos(pat.dx)} ${pos(pat.dy)})">${rectsOf(pat)}</pattern>` +
     filters.join('') + `</defs>${body}</svg>`;
+}
+
+// The values slot() marks, in document order, computed without building the text.
+function candidateValues(cand, out) {
+  const [first, ...rest] = cand.stripes;
+  out.push(first.dx, first.dy);
+  for (const r of first.rects) out.push(...r.c);
+  for (const pat of rest) {
+    const col = pat.h === 1;
+    for (const r of pat.rects) out.push(col ? pat.dx + r.x : pat.dy + r.y, ...r.c);
+    out.push(col ? pat.dx : pat.dy);
+  }
+  for (const pat of cand.fields) {
+    for (const r of pat.rects) out.push(pat.dx + r.x, pat.dy + r.y, ...r.c);
+    out.push(pat.dx, pat.dy);
+  }
+  return out;
+}
+export function imageValues(p) {
+  const out = [];
+  for (const cand of p.cands) candidateValues(cand, out);
+  return out;
+}
+// The values of renderPage(p, challengePageOptions(p.nonce, ...)).
+export function challengePageValues(p) {
+  const out = [p.nonce];
+  for (const cand of p.cands) candidateValues(cand, out);
+  for (let n = 1; n <= p.candidates; n++) { out.push(p.nonce); for (let j = 0; j < READOUT_PARTS; j++) out.push(p.offsets[n][j], p.nonce); }
+  return out;
 }
 
 // WebKit shares a cached HTTP SVG across fragments. Switching :target destroys
@@ -303,7 +348,7 @@ export function renderCandidate(p, n, beaconPrefix, show = true, debugPrefix = n
   const shared = imageUrl ? ` style="--s:url('${imageUrl}#c${n}')"` : '';
   const sections = Array.from({ length: READOUT_PARTS }, (_, j) => {
     const bits = debugPrefix ? Array.from({ length: Math.ceil(Math.log2(p.period + 1)) }, (_, k) => `<r-y class="k${k}" style="--y:url(${debugPrefix}${n}-${j}-${k}.gif)"></r-y>`).join('') : '';
-    return `<r-w><r-p><i></i><br><r-c style="container-name:q${p.offsets[n][j]}${debugPrefix ? ` d${j}` : ''}"><r-x style="--b:url(${beaconPrefix}${n}-${j}.gif)"></r-x>${bits}</r-c></r-p></r-w>`;
+    return `<r-w><r-p><i></i><br><r-c style="container-name:q${slot(p.offsets[n][j], 2)}${debugPrefix ? ` d${j}` : ''}"><r-x style="--b:url(${beaconPrefix}${n}-${j}.gif)"></r-x>${bits}</r-c></r-p></r-w>`;
   }).join('');
   return `<r-k id="k${n}"${shared}>${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f></r-f>${sections}</r-q></r-k>`;
 }
@@ -327,7 +372,7 @@ export function sizeCondition(p, r) {
   return `(${h - 0.5}px<height<${h + 0.5}px)`;
 }
 function beaconCss(p, body) {
-  return Array.from({ length: p.period }, (_, r) => `@container q${r} ${sizeCondition(p, r)}{${body}}`);
+  return Array.from({ length: p.period }, (_, r) => `@container ${containerName(r)} ${sizeCondition(p, r)}{${body}}`);
 }
 function debugCss(p, prefix) {
   const css = ['r-y,r-z{display:block;width:1px;height:1px}'];
@@ -350,7 +395,7 @@ export const INTRO_COPY = '<p>This page does a short amount of SVG rendering wor
 export const PAST_INTRO_COPY = '<p>The previous page did a short amount of SVG rendering work in your browser.</p>';
 export const TILE_COPY = `<p>Each tile is a very complicated SVG. After rendering an SVG, your browser sends requests for ${READOUT_PARTS} background images for it. That image request is how the server knows you have rendered the SVG.</p>` +
   `<p><em>There's a lot more going on behind the scenes: <a href="${README_URL}">github.com/Archonic944/POWBlock</a></em></p>`;
-export function renderPage(p, { indices = null, beaconPrefix = `/pow/${p.nonce}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null, imageUrl = null } = {}) {
+export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot(p.nonce)}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null, imageUrl = null } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
   const W = p.size + 1;
