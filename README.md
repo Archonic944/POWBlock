@@ -106,11 +106,18 @@ Under that model, there is a 0.0012% chance that **each** puzzle hits by chance.
 
 
 - **Extremely dependent on browser rendering:** The puzzle's result is entirely dependent on how a browser decides to render the SVG. The puzzle is designed to give the same answer across different browsers. However, an update to a browser's rendering pipeline could cause a difference of a few pixels, requiring powblock to be updated. It's possible that powblock will stop working if it is not updated for a few years.
-- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with powblock's default configuration, bots can just declare one out of the 41 puzzles as the hit, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the client identity and IP for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
+- **Potential for guessing:** Under a standard cryptographic proof of work, bots will never guess the correct answer without doing the work. However, with powblock's default configuration, bots can just declare one out of the 41 puzzles as the hit, and there is a 1 in 41 chance that a bot slips through. So, the demo blocks the IP address for an hour after even one complete decoy report. That includes accidental hits, and can affect other users sharing the IP.
 - **Doesn't work in Tor Safest:** I originally wanted to make a proof of work that worked in Tor's Safest configuration, the gold standard for secure browsing. The configuration disables JavaScript, but what I didn't realize is it also disables SVG rendering. Oh well. On the bright side, Tor has its own no-JS cryptographic proof of work for onion services [built into the protocol](https://spec.torproject.org/hspow-spec/). Security conscious users might choose to not render SVGs anyway, so a more broadly compatible POW is still an avenue for future research.
 
 ## Pooling
 
-On my machine, it takes around 20ms to generate a challenge (native C implementation) and around 54ms more to build the page/SVG. To prevent that from running every time a request is made, we have a pool of 50,000 challenges that are served randomly in production.
+Solving a challenge's planted puzzle takes around 20ms on my machine (native C implementation), which is the only expensive part of making a challenge. So the server solves puzzles ahead of time: a pool of 50,000 answers, 12 bytes each (600 KB). Pool puzzle *i* has a nonce derived from the secret and *i*, so the server rebuilds the rest of the puzzle from the nonce in about 1.5ms.
 
+The page and SVG are never stored either. Every challenge has the same text apart from about 36,000 numbers per file, each written at a fixed width, so each file is compressed once into a brotli "recipe" (`src/pow/brotli.js`) with the numbers left as holes. Serving a challenge writes its numbers into the recipe's bit stream, with no compression search: about 1.6ms per file, around 75 KB each. In total, a new visitor costs about 5ms.
 
+Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof of work in `src/pow/`:
+
+- A visitor (an IP address) keeps one puzzle for two minutes. Reloading doesn't change it, because the puzzle is picked by a keyed hash of the IP address, the window's start time, and a reroll number.
+- A failed attempt gets a different puzzle, up to three times per window.
+- A pool puzzle is retired when someone solves it, not when it is served. One solve buys exactly one pass, so collecting puzzles and solving them ahead of time doesn't make passes cheaper.
+- A pass is tied to the IP address that earned it and lasts an hour.

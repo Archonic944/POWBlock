@@ -1,12 +1,15 @@
 // The page runs without JavaScript; browser-side scripts only inspect test results.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 import { chromium } from 'playwright';
-import { deriveParams, candidateSvg, renderPage, beacons, hits, evaluateCandidate, poolEntry, restoreParams } from '../src/pow/puzzle.js';
+import { deriveParams, candidateSvg, renderPage, hits, evaluateCandidate, answerBytes, challengePageOptions, ANSWER_BYTES_PER_PLANTED } from '../src/pow/puzzle.js';
 import { evaluateCandidate as evaluateJs, finalImage, finalColors, compute, stageSizes, READOUT_PARTS } from '../src/pow/model.js';
 import { nativeBinary, nativeColors } from '../src/pow/native.js';
 import { STAGE_BOX } from '../src/pow/results.js';
-import { createPowServer, puzzles } from '../src/server.js';
+import { createPow } from '../src/pow/index.js';
+import { createPool, poolNonce } from '../src/gate/pool.js';
+import { createPowServer } from '../src/server.js';
 
 const SECRET = 'raster-test';
 const launchOptions = () => process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {};
@@ -25,22 +28,25 @@ const readSvg = (page, svg, W, H = W) => page.evaluate(async ({ src, W, H }) => 
   return [...ctx.getImageData(0, 0, W, H).data];
 }, { src: imageUrl(svg), W, H });
 
+// Requests name their visitor with x-test-ip, so one test can play several visitors.
 async function startServer(opts = {}) {
   const events = [];
-  const server = createPowServer({ puzzle: puzzles.raster, secret: SECRET, log: (...a) => events.push(a), ...opts });
+  const server = createPowServer({ secret: SECRET, log: (...a) => events.push(a), clientIp: req => req.headers['x-test-ip'] ?? req.socket.remoteAddress, ...opts });
   await new Promise(r => server.listen(0, r));
   return { server, events, base: `http://localhost:${server.address().port}` };
 }
-async function fetchChallenge(base, { config = {} } = {}) {
-  const res = await fetch(base + '/', { redirect: 'manual' });
-  const cookie = res.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-  const html = await res.text();
-  const nonce = cookie.match(/pow_c=([^;]+)/)[1];
-  return { nonce, cookie, html, params: deriveParams(SECRET, nonce, config) };
+const as = (ip, headers = {}) => ({ headers: { 'x-test-ip': ip, ...headers }, redirect: 'manual' });
+async function fetchChallenge(base, ip, { config = {} } = {}) {
+  const html = await (await fetch(base + '/', as(ip))).text();
+  const nonce = html.match(/continue\?c=([\w-]+)/)[1];
+  return { nonce, html, params: deriveParams(SECRET, nonce, config) };
 }
-const beacon = (base, nonce, n, j, cookie) => fetch(`${base}/pow/${nonce}/${n}-${j}.gif`, { headers: { cookie } }).then(r => r.arrayBuffer());
-const cont = (base, nonce, cookie) => fetch(`${base}/continue?c=${nonce}`, { headers: { cookie }, redirect: 'manual' });
-const passed = res => /pow_pass=\d+\./.test(res.headers.get('set-cookie') ?? '');
+const beacon = (base, ip, nonce, n, j) => fetch(`${base}/pow/${nonce}/${n}-${j}.gif`, as(ip)).then(r => r.arrayBuffer());
+const solve = async (base, ip, c) => { for (const n of c.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, ip, c.nonce, n, j); };
+const cont = (base, ip, nonce) => fetch(`${base}/continue?c=${nonce}`, as(ip));
+const passOf = res => res.headers.getSetCookie().find(c => /^pow_pass=[^;]/.test(c))?.split(';')[0] ?? null;
+const titleOf = async res => (await res.text()).match(/<title>([^<]*)/)[1];
+const poolOf = (count, config = {}, opts) => createPool(SECRET, Array.from({ length: count }, (_, i) => answerBytes(deriveParams(SECRET, poolNonce(SECRET, i), config))), (config.plantedCount ?? 1) * ANSWER_BYTES_PER_PLANTED, opts);
 
 test('native and fast evaluators agree with the JavaScript model', () => {
   assert.ok(nativeBinary(), 'a C compiler is needed for the native evaluator');
@@ -95,11 +101,11 @@ test('results-page stage SVGs are exact and within the engines\' primitive limit
   await page.close();
 });
 
+
 for (const dpr of [1, 1.25]) test(`noscript client passes the challenge at device pixel ratio ${dpr}`, async () => {
   const config = { candidates: 12, plantedCount: 2 };
-  // Nonces are base64url in production; the beacon route rejects a dot.
-  const fixture = deriveParams(SECRET, `noscript-${String(dpr).replace('.', '-')}`, config);
-  const { server, events, base } = await startServer({ config, pool: [poolEntry(fixture)] });
+  const fixture = deriveParams(SECRET, poolNonce(SECRET, 0), config);
+  const { server, events, base } = await startServer({ config, pool: poolOf(1, config) });
   try {
     const ctx = await (await getBrowser()).newContext({ javaScriptEnabled: false, deviceScaleFactor: dpr });
     const page = await ctx.newPage();
@@ -122,63 +128,99 @@ for (const dpr of [1, 1.25]) test(`noscript client passes the challenge at devic
   }
 });
 
-test('a claim needs every beacon of a candidate, and a false complete claim locks', async () => {
-  const { server, base } = await startServer({ continueGraceMs: 50 });
-  try {
-    const a = await fetchChallenge(base);
-    for (const n of a.params.planted) for (let j = 0; j < READOUT_PARTS - 1; j++) await beacon(base, a.nonce, n, j, a.cookie);
-    assert.equal(passed(await cont(base, a.nonce, a.cookie)), false, 'partial beacons must not count');
-
-    const b = await fetchChallenge(base);
-    for (const n of b.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, b.nonce, n, j, b.cookie);
-    const pass = await cont(base, b.nonce, b.cookie);
-    assert.equal(passed(pass), true, 'all beacons of all planted candidates pass');
-    // The pass is tied to the IP address that earned it; ::1 and 127.0.0.1 differ.
-    const passCookie = pass.headers.getSetCookie().find(c => c.startsWith('pow_pass=')).split(';')[0], port = new URL(base).port;
-    const titles = await Promise.all([`http://127.0.0.1:${port}/`, `http://[::1]:${port}/`].map(async u => {
-      const res = await fetch(u, { headers: { cookie: passCookie }, redirect: 'manual' }); return (await res.text()).match(/<title>([^<]*)/)[1];
-    }));
-    assert.equal(titles.filter(t => t === 'Welcome').length, 1, `a pass works only from its own IP address: ${titles}`);
-
-    const c = await fetchChallenge(base);
-    const unplanted = Array.from({ length: c.params.candidates }, (_, i) => i + 1).find(n => !c.params.planted.includes(n) && !hits(c.params, n));
-    for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, c.nonce, unplanted, j, c.cookie);
-    for (const n of c.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, c.nonce, n, j, c.cookie);
-    assert.equal(passed(await cont(base, c.nonce, c.cookie)), false, 'a complete false claim locks the challenge');
-  } finally {
-    server.close();
+test('the challenge page and image are filled templates, sent as brotli', async () => {
+  const pow = createPow({ secret: SECRET });
+  for (const i of [0, 1, 2]) {
+    const nonce = poolNonce(SECRET, i), p = deriveParams(SECRET, nonce), c = pow.challenge(nonce, answerBytes(p));
+    const page = Buffer.from(renderPage(p, challengePageOptions(nonce)));
+    assert.ok(zlib.brotliDecompressSync(pow.page(c).brotli()).equals(page), 'page brotli');
+    assert.ok(pow.page(c).text().equals(page), 'page text');
+    assert.ok(zlib.brotliDecompressSync(pow.image(c).brotli()).equals(Buffer.from(pow.image(c).text())), 'image brotli');
+    assert.deepEqual(c.params.offsets, p.offsets, 'a saved answer restores the puzzle');
   }
-});
-
-test('the challenge image is served only for a live challenge', async () => {
-  const config = { size: 128, candidates: 2 };
-  const { server, base } = await startServer({ config });
+  const { server, base } = await startServer();
   try {
-    const a = await fetchChallenge(base, { config });
-    const url = a.html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1];
-    assert.equal(url, `/challenge/${a.nonce}.svg`);
-    for (const [path, status] of [[url, 200], ['/challenge/not-a-nonce.svg', 404]]) {
-      const res = await fetch(base + path);
-      assert.equal(res.status, status, path);
-      await res.arrayBuffer();
-    }
+    const res = await fetch(base + '/', as('1.1.1.1', { 'accept-encoding': 'br' }));
+    assert.equal(res.headers.get('content-encoding'), 'br');
+    assert.match(await res.text(), /<title>Checking your browser<\/title>/);
   } finally { server.close(); }
 });
 
-test('a pooled puzzle restores exactly, and the server serves each entry once', async () => {
-  const entries = ['pool1', 'pool2'].map(nonce => JSON.parse(JSON.stringify(poolEntry(deriveParams(SECRET, nonce)))));
-  const p = deriveParams(SECRET, 'pool1'), q = restoreParams(SECRET, entries[0]);
-  assert.equal(renderPage(q), renderPage(p));
-  for (let n = 1; n <= p.candidates; n++) assert.deepEqual(beacons(q, n), beacons(p, n));
-  assert.deepEqual(q.colors, p.colors, 'pool entries carry the planted colors');
-  const { server, base } = await startServer({ continueGraceMs: 50, pool: entries });
+test('a claim needs every beacon of a candidate, a pass is tied to its IP, and a false claim blocks', async () => {
+  const { server, base } = await startServer({ continueGraceMs: 50 });
   try {
-    const a = await fetchChallenge(base), b = await fetchChallenge(base), c = await fetchChallenge(base);
-    assert.deepEqual([a.nonce, b.nonce], ['pool1', 'pool2']);
-    assert.ok(!['pool1', 'pool2'].includes(c.nonce), 'an empty pool falls back to generating');
-    for (const n of b.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, b.nonce, n, j, b.cookie);
-    assert.equal(passed(await cont(base, b.nonce, b.cookie)), true, 'a pooled puzzle can be passed');
+    const a = await fetchChallenge(base, 'a');
+    for (const n of a.params.planted) for (let j = 0; j < READOUT_PARTS - 1; j++) await beacon(base, 'a', a.nonce, n, j);
+    assert.equal(passOf(await cont(base, 'a', a.nonce)), null, 'partial beacons must not count');
+
+    const b = await fetchChallenge(base, 'b');
+    await solve(base, 'c', b);
+    assert.equal(passOf(await cont(base, 'c', b.nonce)), null, 'beacons count only for the puzzle assigned to that visitor');
+    await solve(base, 'b', b);
+    const pass = passOf(await cont(base, 'b', b.nonce));
+    assert.ok(pass, 'all beacons of all planted candidates pass');
+    assert.equal(await titleOf(await fetch(base + '/', as('b', { cookie: pass }))), 'Welcome');
+    assert.equal(await titleOf(await fetch(base + '/', as('elsewhere', { cookie: pass }))), 'Checking your browser', 'a pass works only from its own IP address');
+
+    const d = await fetchChallenge(base, 'd');
+    const decoy = Array.from({ length: d.params.candidates }, (_, i) => i + 1).find(n => !d.params.planted.includes(n) && !hits(d.params, n));
+    for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, 'd', d.nonce, decoy, j);
+    await solve(base, 'd', d);
+    const blocked = await cont(base, 'd', d.nonce);
+    assert.equal(passOf(blocked), null, 'a complete false claim fails');
+    assert.equal(blocked.status, 403, 'and blocks the IP address');
   } finally {
     server.close();
   }
+});
+
+test('a visitor keeps one puzzle per window, with limited rerolls', async () => {
+  const config = { size: 128, candidates: 4 };
+  const { server, base } = await startServer({ config, continueGraceMs: 10, windowMs: 1500, maxRerolls: 2 });
+  try {
+    const first = await fetchChallenge(base, 'v', { config });
+    const again = async ip => (await fetchChallenge(base, ip, { config })).nonce;
+    assert.equal(await again('v'), first.nonce, 'reloading keeps the puzzle');
+    assert.notEqual(await again('w'), first.nonce, 'another visitor gets another puzzle');
+    const seen = [first.nonce];
+    for (let k = 0; k < 3; k++) { await cont(base, 'v', seen.at(-1)); seen.push(await again('v')); }
+    assert.equal(new Set(seen.slice(0, 3)).size, 3, 'each failed attempt rerolls');
+    assert.equal(seen[3], seen[2], 'until the rerolls are used up');
+    await new Promise(r => setTimeout(r, 1600));
+    assert.ok(!seen.includes(await again('v')), 'a new window brings a new puzzle');
+  } finally { server.close(); }
+});
+
+test('a pool entry is retired when solved, not when served', async () => {
+  const retired = [];
+  const pool = poolOf(1, {}, { onSolved: i => retired.push(i) });
+  const { server, base } = await startServer({ continueGraceMs: 10, pool });
+  try {
+    const a = await fetchChallenge(base, 'a'), b = await fetchChallenge(base, 'b');
+    assert.equal(a.nonce, poolNonce(SECRET, 0));
+    assert.equal(b.nonce, a.nonce, 'serving does not use up the entry');
+    await solve(base, 'a', a); await solve(base, 'b', b);
+    assert.ok(passOf(await cont(base, 'a', a.nonce)), 'the first solve passes');
+    assert.deepEqual(retired, [0]);
+    assert.equal(passOf(await cont(base, 'b', b.nonce)), null, 'the same answer does not pass twice');
+    const next = await fetchChallenge(base, 'b');
+    assert.notEqual(next.nonce, a.nonce, 'the second visitor moves on to another puzzle');
+    await solve(base, 'b', next);
+    assert.ok(passOf(await cont(base, 'b', next.nonce)), 'and can pass it');
+  } finally { server.close(); }
+});
+
+test('the challenge image is served only for the visitor\'s current puzzle', async () => {
+  const config = { size: 128, candidates: 2 };
+  const { server, base } = await startServer({ config });
+  try {
+    const a = await fetchChallenge(base, 'a', { config });
+    const url = a.html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1];
+    assert.equal(url, `/challenge/${a.nonce}.svg`);
+    for (const [ip, path, status] of [['a', url, 200], ['b', url, 404], ['a', '/challenge/not-a-nonce.svg', 404]]) {
+      const res = await fetch(base + path, as(ip));
+      assert.equal(res.status, status, `${ip} ${path}`);
+      await res.arrayBuffer();
+    }
+  } finally { server.close(); }
 });

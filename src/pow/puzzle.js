@@ -117,33 +117,12 @@ export function deriveParams(secret, nonce, overrides = {}, answer = null) {
   plant(p, stream(secret, nonce, 'plant'), answer);
   return p;
 }
-// Pre-generated challenges are numbered; their nonces come from the index and the
-// secret, so a server can pick a random index without a list, and nobody without the
-// secret can predict a nonce.
-export const poolNonce = (secret, index) => crypto.createHmac('sha256', secret).update(`pool:${index}`).digest('base64url').slice(0, 12);
 // The planted candidates' final colors, in candidate order: 12 bytes per planted candidate.
 export const ANSWER_BYTES_PER_PLANTED = READOUT_PARTS * 3;
 export const answerBytes = p => Uint8Array.from(p.planted.flatMap(n => p.colors[n].flat()));
-// How a challenge page is served. The server and the pool generator share this, so a
-// pre-generated page is byte-identical to one rendered on request.
+// How a challenge page is served (see challengePageValues).
 export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
   ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonceSlot(nonce)}` }, show, imageUrl: `/challenge/${nonceSlot(nonce)}.svg` });
-export function poolEntry(p) {
-  return { nonce: p.nonce, planted: p.planted, offsets: p.offsets.slice(1), colors: p.planted.map(n => p.colors[n]) };
-}
-export function restoreParams(secret, entry, overrides = {}) {
-  const p = { ...DEFAULTS, ...overrides, nonce: entry.nonce };
-  shared(p);
-  const next = stream(secret, entry.nonce, 'raster');
-  p.cands = Array.from({ length: p.candidates }, () => candidateSpec(p, next));
-  if (entry.offsets.length !== p.candidates || entry.planted.length !== p.plantedCount) throw new Error('pool entry does not match the puzzle parameters');
-  p.offsets = [[], ...entry.offsets];
-  p.planted = [...entry.planted];
-  // Entries from before colors were stored are evaluated once here instead.
-  p.colors = plantedColors(p, entry.colors ?? evaluateColors(p, p.planted.map(n => p.cands[n - 1])));
-  p.plantEvaluations = entry.colors ? 0 : p.planted.length;
-  return p;
-}
 function plant(p, next, answer) {
   const order = Array.from({ length: p.candidates }, (_, i) => i + 1);
   for (let i = order.length - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
@@ -442,4 +421,3 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot
     (show ? TILE_COPY : '') +
     `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;
 }
-export const puzzle = { deriveParams, restoreParams, renderPage, renderImage: challengeSvg, hits, beacons, readings, parts: () => READOUT_PARTS };
