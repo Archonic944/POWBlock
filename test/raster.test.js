@@ -144,6 +144,12 @@ test('the challenge page and image are filled templates, sent as brotli', async 
     assert.equal(res.headers.get('content-encoding'), 'br');
     assert.match(await res.text(), /<title>Checking your browser<\/title>/);
   } finally { server.close(); }
+  const strict = await startServer({ allowGzip: false });
+  try {
+    const res = await fetch(strict.base + '/', as('2.2.2.2', { 'accept-encoding': 'gzip' }));
+    assert.equal(res.status, 406, 'without allowGzip, a client must accept brotli');
+    await res.arrayBuffer();
+  } finally { strict.server.close(); }
 });
 
 test('a claim needs every beacon of a candidate, a pass is tied to its IP, and a false claim blocks', async () => {

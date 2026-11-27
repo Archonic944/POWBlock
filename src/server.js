@@ -29,6 +29,11 @@ export function createPowServer({
   clientIp = req => req.socket.remoteAddress?.replace(/^::ffff:/i, ''),
   refreshDelaySec = 0,
   continueGraceMs = 500,
+  // Challenge pages and images are brotli recipes, nearly free to send. A client that
+  // does not accept brotli could make the server compress 7.5 MB per challenge with
+  // gzip instead, so that fallback is for local development (browsers only offer
+  // brotli over HTTPS). Off in production unless enabled.
+  allowGzip = process.env.NODE_ENV !== 'production',
   log = () => {},
 } = {}) {
   const pow = createPow({ secret, config });
@@ -42,6 +47,10 @@ export function createPowServer({
     const accept = req.headers['accept-encoding'] ?? '';
     if (body?.brotli) {
       if (/\bbr\b/.test(accept)) { res.writeHead(status, { 'cache-control': 'no-store', 'content-encoding': 'br', ...headers }); return res.end(body.brotli()); }
+      if (!allowGzip) {
+        res.writeHead(406, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end('This check needs a browser that accepts brotli (Accept-Encoding: br), which browsers send over HTTPS.\n');
+      }
       body = body.text();
     }
     const big = body && body.length > 1024;
@@ -182,7 +191,8 @@ export function createPowServer({
 }
 
 // POW_SECRET (hex) keeps the secret across restarts. POW_POOL names a pool file from
-// tools/generate-pool.mjs made with that secret.
+// tools/generate-pool.mjs made with that secret. POW_ALLOW_GZIP=1 or 0 overrides the
+// gzip fallback's default (on unless NODE_ENV=production).
 function configuredServer() {
   const secret = process.env.POW_SECRET ? Buffer.from(process.env.POW_SECRET, 'hex') : undefined;
   if (process.env.POW_POOL && !secret) throw new Error('POW_POOL needs the POW_SECRET it was generated with');
@@ -194,7 +204,8 @@ function configuredServer() {
     for (const index of [0, pool.size - 1]) if (!pow.verifyAnswer(pool.nonce(index), pool.answer(index))) throw new Error(`pool entry ${index} does not match POW_SECRET`);
     console.log(`pool: ${pool.unsolved} of ${pool.size} puzzles unsolved`);
   }
-  return createPowServer({ secret, pool, log: (...a) => console.log(new Date().toISOString(), ...a) });
+  const allowGzip = process.env.POW_ALLOW_GZIP ? process.env.POW_ALLOW_GZIP === '1' : undefined;
+  return createPowServer({ secret, pool, allowGzip, log: (...a) => console.log(new Date().toISOString(), ...a) });
 }
 
 let functionServer;
