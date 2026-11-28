@@ -6,10 +6,12 @@
 //   const answer = pow.solve(nonce);              // the costly step: evaluates the planted candidates
 //   const c = pow.challenge(nonce, answer);       // fast with a saved answer, solves without one
 //   pow.page(c), pow.image(c)                     // the challenge page and its shared SVG, as a Document
+//                                                 // (each page gets its own load token, see challengePageOptions)
 //   c.report(n, part)                             // 'pending' | 'hit' | 'decoy' | 'ignored'
 //   c.solved                                      // every planted candidate fully reported
 //   pow.judge(nonce)                              // a challenge that only judges beacons, without the puzzle
-import { deriveParams, plantedOf, answerBytes, renderPage, challengeSvg, challengePageOptions, challengePageValues, imageValues, candidateSvg, readings, DEFAULTS, READOUT_PARTS, ANSWER_BYTES_PER_PLANTED } from './puzzle.js';
+import crypto from 'node:crypto';
+import { deriveParams, plantedOf, answerBytes, renderPage, challengeSvg, challengePageOptions, challengePageValues, imageValues, candidateSvg, readings, DEFAULTS, READOUT_PARTS, ANSWER_BYTES_PER_PLANTED, LOAD_LENGTH } from './puzzle.js';
 import { compileTemplate, fillTemplate, valueWriter } from './template.js';
 import { renderResults, STAGE_BOX } from './results.js';
 import { stageSizes } from './model.js';
@@ -67,6 +69,7 @@ const TEMPLATES = {
   image: { render: challengeSvg, values: imageValues },
 };
 export const TEMPLATE_KEYS = Object.keys(TEMPLATES);
+const newLoad = () => crypto.randomBytes(LOAD_LENGTH / 2).toString('hex');
 
 // prebuilt: templates by key, from loadTemplate. With them, nothing is compiled while
 // serving, and a missing one is an error.
@@ -94,16 +97,16 @@ export function createPow({ secret, config = {}, prebuilt = null }) {
     verifyAnswer: (nonce, answer) => Buffer.from(answerBytes(deriveParams(secret, nonce, config))).equals(Buffer.from(answer)),
     // The challenge page. Templates assume no refresh delay; with one, the page is
     // rendered as plain text (slow, for experiments).
-    page(c, { show = true, refreshDelaySec = 0 } = {}) {
-      if (refreshDelaySec) return Buffer.from(renderPage(c.params, challengePageOptions(c.nonce, { show, refreshDelaySec })));
-      return document(template(show ? 'page:shown' : 'page:hidden'), out => challengePageValues(c.params, out));
+    page(c, { show = true, refreshDelaySec = 0, load = newLoad() } = {}) {
+      if (refreshDelaySec) return Buffer.from(renderPage(c.params, challengePageOptions(c.nonce, { show, refreshDelaySec, load })));
+      return document(template(show ? 'page:shown' : 'page:hidden'), out => challengePageValues(c.params, out, load));
     },
     image: c => document(template('image'), out => imageValues(c.params, out)),
     imageOf: nonce => { const params = deriveParams(secret, nonce, config, placeholder); return document(template('image'), out => imageValues(params, out)); },
     template,
     // The debug page reports every reading bit by bit and does not refresh.
     debugPage: (c, { continueUrl, debugPrefix }) =>
-      Buffer.from(renderPage(c.params, { ...challengePageOptions(c.nonce), refresh: null, continueUrl, debugPrefix })),
+      Buffer.from(renderPage(c.params, { ...challengePageOptions(c.nonce, { load: newLoad() }), refresh: null, continueUrl, debugPrefix })),
     // Shown after a pass: how the solved puzzle worked.
     results: params => Buffer.from(renderResults(params)),
     stageImage(params, n, stage) {

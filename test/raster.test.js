@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { chromium } from 'playwright';
-import { deriveParams, candidateSvg, renderPage, hits, evaluateCandidate, answerBytes, challengePageOptions, ANSWER_BYTES_PER_PLANTED } from '../src/pow/puzzle.js';
+import { deriveParams, candidateSvg, renderPage, hits, evaluateCandidate, answerBytes, challengePageOptions, ANSWER_BYTES_PER_PLANTED, PLACEHOLDER_LOAD } from '../src/pow/puzzle.js';
 import { evaluateCandidate as evaluateJs, finalImage, finalColors, compute, stageSizes, READOUT_PARTS } from '../src/pow/model.js';
 import { nativeBinary, nativeColors } from '../src/pow/native.js';
 import { STAGE_BOX } from '../src/pow/results.js';
@@ -42,7 +42,8 @@ async function fetchChallenge(base, ip, { config = {} } = {}) {
   const nonce = html.match(/continue\?c=([\w-]+)/)[1];
   return { nonce, html, params: deriveParams(SECRET, nonce, config) };
 }
-const beacon = (base, ip, nonce, n, j) => fetch(`${base}/pow/${nonce}/${n}-${j}.gif`, as(ip)).then(r => r.arrayBuffer());
+// The server ignores which page load a beacon names (any load token will do).
+const beacon = (base, ip, nonce, n, j) => fetch(`${base}/pow/${nonce}/${PLACEHOLDER_LOAD}/${n}-${j}.gif`, as(ip)).then(r => r.arrayBuffer());
 const solve = async (base, ip, c) => { for (const n of c.params.planted) for (let j = 0; j < READOUT_PARTS; j++) await beacon(base, ip, c.nonce, n, j); };
 const cont = (base, ip, nonce) => fetch(`${base}/continue?c=${nonce}`, as(ip));
 const passOf = res => res.headers.getSetCookie().find(c => /^pow_pass=[^;]/.test(c))?.split(';')[0] ?? null;
@@ -133,9 +134,9 @@ test('the challenge page and image are filled templates, sent as brotli', async 
   const pow = createPow({ secret: SECRET });
   for (const i of [0, 1, 2]) {
     const nonce = poolNonce(SECRET, i), p = deriveParams(SECRET, nonce), c = pow.challenge(nonce, answerBytes(p));
-    const page = Buffer.from(renderPage(p, challengePageOptions(nonce)));
-    assert.ok(zlib.brotliDecompressSync(pow.page(c).brotli()).equals(page), 'page brotli');
-    assert.ok(pow.page(c).text().equals(page), 'page text');
+    const load = 'a1b2c3d4', page = Buffer.from(renderPage(p, challengePageOptions(nonce, { load })));
+    assert.ok(zlib.brotliDecompressSync(pow.page(c, { load }).brotli()).equals(page), 'page brotli');
+    assert.ok(pow.page(c, { load }).text().equals(page), 'page text');
     assert.ok(zlib.brotliDecompressSync(pow.image(c).brotli()).equals(Buffer.from(pow.image(c).text())), 'image brotli');
     assert.deepEqual(c.params.offsets, p.offsets, 'a saved answer restores the puzzle');
   }
@@ -233,14 +234,18 @@ test('a pool entry is retired when solved, not when served', async () => {
   } finally { server.close(); }
 });
 
-test('the challenge image is served only for the visitor\'s current puzzle', async () => {
+test('the challenge image is served only for the visitor\'s current puzzle, at a URL unique to each page load', async () => {
   const config = { size: 128, candidates: 2 };
   const { server, base } = await startServer({ config });
   try {
     const a = await fetchChallenge(base, 'a', { config });
-    const url = a.html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1];
-    assert.equal(url, `/challenge/${a.nonce}.svg`);
-    for (const [ip, path, status] of [['a', url, 200], ['b', url, 404], ['a', '/challenge/not-a-nonce.svg', 404]]) {
+    const imageOf = html => html.match(/--s:url\('(\/challenge\/[^'#]+)#c1'\)/)[1], url = imageOf(a.html);
+    assert.match(url, new RegExp(`^/challenge/${a.nonce}/[0-9a-f]{8}\\.svg$`));
+    // Safari reuses images an earlier load fetched, so every load must use new URLs.
+    const again = await fetchChallenge(base, 'a', { config });
+    assert.equal(again.nonce, a.nonce);
+    assert.notEqual(imageOf(again.html), url, 'a reload gets new URLs');
+    for (const [ip, path, status] of [['a', url, 200], ['b', url, 404], ['a', `/challenge/not-a-nonce/${PLACEHOLDER_LOAD}.svg`, 404], ['a', `/challenge/${a.nonce}.svg`, 404]]) {
       const res = await fetch(base + path, as(ip));
       assert.equal(res.status, status, `${ip} ${path}`);
       await res.arrayBuffer();

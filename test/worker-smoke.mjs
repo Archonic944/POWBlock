@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { deriveParams, answerBytes, hits } from '../src/pow/puzzle.js';
+import { deriveParams, answerBytes, hits, PLACEHOLDER_LOAD } from '../src/pow/puzzle.js';
 import { poolNonce } from '../src/gate/pool.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'powblock-worker-')), port = 8700 + Math.floor(Math.random() * 200);
@@ -40,7 +40,7 @@ try {
   // The page refreshes as soon as it loads, so its nonce comes from its hold request.
   const held = page.waitForRequest(/\/wait\.gif$/);
   await page.goto(base + '/', { waitUntil: 'commit' });
-  const first = (await held).url().match(/\/pow\/([\w-]+)\/wait\.gif$/)[1];
+  const first = (await held).url().match(/\/pow\/([\w-]+)\/[0-9a-f]{8}\/wait\.gif$/)[1];
   let title = '';
   while (Date.now() - t0 < 60_000) { title = await page.title().catch(() => ''); if (title === 'Welcome') break; await page.waitForTimeout(100); }
   assert.equal(title, 'Welcome', 'passed');
@@ -53,7 +53,7 @@ try {
 
   step('a solve survives the gate object being evicted (wrangler dev evicts it after about 10 s idle)');
   const html = await (await fetch(base + '/')).text(), nonce = html.match(/continue\?c=([\w-]+)/)[1];
-  for (const n of deriveParams(secret, nonce).planted) for (let j = 0; j < 4; j++) await (await fetch(`${base}/pow/${nonce}/${n}-${j}.gif`)).arrayBuffer();
+  for (const n of deriveParams(secret, nonce).planted) for (let j = 0; j < 4; j++) await (await fetch(`${base}/pow/${nonce}/${PLACEHOLDER_LOAD}/${n}-${j}.gif`)).arrayBuffer();
   await new Promise(r => setTimeout(r, 15_000));
   const passed = await fetch(`${base}/continue?c=${nonce}`, { redirect: 'manual' });
   assert.ok(passed.headers.getSetCookie().some(c => /^pow_pass=[^;]/.test(c)), 'passes after the idle wait');
@@ -64,7 +64,7 @@ try {
   const a = await nonceOf();
   assert.equal(await nonceOf(), a, 'same puzzle on reload');
   const p = deriveParams(secret, a), decoy = Array.from({ length: p.candidates }, (_, i) => i + 1).find(n => !p.planted.includes(n) && !hits(p, n));
-  for (let j = 0; j < 4; j++) await (await fetch(`${base}/pow/${a}/${decoy}-${j}.gif`)).arrayBuffer();
+  for (let j = 0; j < 4; j++) await (await fetch(`${base}/pow/${a}/${PLACEHOLDER_LOAD}/${decoy}-${j}.gif`)).arrayBuffer();
   assert.equal((await fetch(base + '/')).status, 403, 'blocked');
   console.log('worker smoke test passed');
 } finally {

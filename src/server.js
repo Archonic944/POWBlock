@@ -7,10 +7,15 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { createPow } from './pow/index.js';
-import { ANSWER_BYTES_PER_PLANTED, DEFAULTS } from './pow/puzzle.js';
+import { ANSWER_BYTES_PER_PLANTED, DEFAULTS, LOAD_PATTERN } from './pow/puzzle.js';
 import { createGate } from './gate/index.js';
 import { openPool } from './gate/pool.js';
 
+// Every URL the challenge page requests itself carries its load token (see
+// challengePageOptions): the shared image, the beacons, and the hold's two images.
+const IMAGE_ROUTE = new RegExp(`^/challenge/([\\w-]+)/${LOAD_PATTERN}\\.svg$`);
+const SIGNAL_ROUTE = new RegExp(`^/pow/([\\w-]+)/(${LOAD_PATTERN})/(wait|done)\\.gif$`);
+const BEACON_ROUTE = new RegExp(`^/pow/([\\w-]+)/${LOAD_PATTERN}/(\\d+)-(\\d+)\\.gif$`);
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
 function parseCookies(header = '') {
@@ -78,8 +83,7 @@ export function createPowServer({
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = gate.current(ip, nonce);
-    if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); scheduleReport(c); }
-    log('beacon', nonce, `${n}-${part}`);
+    if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); log('beacon', nonce, `${n}-${part}`); scheduleReport(c); }
     const outcome = gate.report(ip, nonce, n, part);
     if (outcome === 'hit') log('claim', nonce, n);
     if (outcome === 'decoy') log('blocked-decoy', nonce, n, ip);
@@ -148,9 +152,8 @@ export function createPowServer({
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://local'), cookies = parseCookies(req.headers.cookie), ip = clientIp(req);
-    if (url.pathname === '/' || url.pathname === '/continue') log('request', req.url, JSON.stringify(req.headers));
     if (gate.blockedUntil(ip) > Date.now()) return sendBlocked(req, res, ip);
-    const image = url.pathname.match(/^\/challenge\/([\w-]+)\.svg$/);
+    const image = url.pathname.match(IMAGE_ROUTE);
     if (image) {
       // The image holds only what the page already inlines (every candidate's SVG).
       const c = gate.current(ip, image[1]);
@@ -159,13 +162,15 @@ export function createPowServer({
       return send(req, res, 200, { 'content-type': 'image/svg+xml; charset=utf-8',
         'cache-control': `private, max-age=${gate.windowMs / 1000}, must-revalidate`, vary: 'Accept-Encoding' }, pow.image(c));
     }
-    const signal = url.pathname.match(/^\/pow\/([\w-]+)\/(wait|done)\.gif$/);
+    // The page's hold: wait.gif is answered once done.gif reports every tile finished.
+    const signal = url.pathname.match(SIGNAL_ROUTE);
     if (signal) {
-      const gif = () => send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
-      if (signal[2] === 'done') { log('finished', signal[1]); gate.finished(ip, signal[1]); return gif(); }
-      return void gate.whenFinished(ip, signal[1]).then(finished => { log('released', signal[1], finished ? '' : '(puzzle over)'); gif(); });
+      const [, nonce, load, kind] = signal, gif = () => send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
+      if (kind === 'done') { log('finished', nonce); gate.finished(ip, nonce, load); return gif(); }
+      log('hold', nonce);
+      return void gate.whenFinished(ip, nonce, load).then(finished => { log('released', nonce, finished ? '' : '(puzzle over)'); gif(); });
     }
-    const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)-(\d+)\.gif$/);
+    const beacon = url.pathname.match(BEACON_ROUTE);
     if (beacon) return handleBeacon(req, res, ip, beacon[1], Number(beacon[2]), Number(beacon[3]));
     const dbg = url.pathname.match(/^\/dbg\/([\w-]+)\/([\w-]+)\.gif$/);
     if (dbg) return handleDebug(req, res, ip, dbg[1], dbg[2]);

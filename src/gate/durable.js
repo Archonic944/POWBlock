@@ -78,8 +78,8 @@ export class GateObject extends DurableObject {
   report(ip, nonce, n, part) { return this.gate.report(ip, nonce, n, part); }
   // The page's hold and its release (see the gate). A pending hold keeps the object in
   // memory, which is where holds live.
-  whenFinished(ip, nonce) { return this.gate.whenFinished(ip, nonce); }
-  finished(ip, nonce) { this.gate.finished(ip, nonce); }
+  whenFinished(ip, nonce, page) { return this.gate.whenFinished(ip, nonce, page); }
+  finished(ip, nonce, page) { this.gate.finished(ip, nonce, page); }
   // After the challenge page: { pass, index } for a solve, otherwise { blocked } or
   // { rerolled } (false once the window's rerolls are used up).
   redeem(ip, nonce) {

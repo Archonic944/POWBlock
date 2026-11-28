@@ -12,6 +12,7 @@ import { createPow } from './pow/index.js';
 import { loadTemplate } from './pow/template.js';
 import { createPasses } from './gate/index.js';
 import { ANSWER_BYTES } from './gate/durable.js';
+import { LOAD_PATTERN, PLACEHOLDER_LOAD } from './pow/puzzle.js';
 import pageShown from '../build/templates/page-shown.bin';
 import pageHidden from '../build/templates/page-hidden.bin';
 import image from '../build/templates/image.bin';
@@ -20,6 +21,11 @@ export { GateObject } from './gate/durable.js';
 
 const prebuilt = { 'page:shown': loadTemplate(pageShown), 'page:hidden': loadTemplate(pageHidden), image: loadTemplate(image) };
 const WARM_UP_ROUNDS = 6;
+// Every URL the challenge page requests itself carries its load token (see
+// challengePageOptions): the shared image, the beacons, and the hold's two images.
+const IMAGE_ROUTE = new RegExp(`^/challenge/([\\w-]{12})/${LOAD_PATTERN}\\.svg$`);
+const SIGNAL_ROUTE = new RegExp(`^/pow/([\\w-]{12})/(${LOAD_PATTERN})/(wait|done)\\.gif$`);
+const BEACON_ROUTE = new RegExp(`^/pow/([\\w-]{12})/${LOAD_PATTERN}/(\\d+)-(\\d+)\\.gif$`);
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const BLOCKED = '<!doctype html><title>Access blocked</title><h1>Access blocked</h1><p>Access from this IP address is temporarily blocked for not passing the POWBlock rendering challenge.</p>';
 const WELCOME = '<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p><p><a href="/reset">Reset my session</a></p>';
@@ -32,7 +38,8 @@ const UNAVAILABLE = '<!doctype html><title>Try again later</title><h1>Try again 
   const warm = createPow({ secret: 'warm-up', prebuilt });
   for (let i = 0; i < WARM_UP_ROUNDS; i++) {
     const c = warm.challenge(`warm-up-${String(i).padStart(4, '0')}`, new Uint8Array(ANSWER_BYTES));
-    warm.page(c).brotli(); warm.page(c, { show: false }).brotli(); warm.image(c).brotli();
+    // A fixed load token: random values are not allowed while the isolate starts.
+    warm.page(c, { load: PLACEHOLDER_LOAD }).brotli(); warm.page(c, { show: false, load: PLACEHOLDER_LOAD }).brotli(); warm.image(c).brotli();
   }
 }
 
@@ -76,18 +83,19 @@ export default {
 
     // The shared challenge SVG depends only on the nonce, and the page already inlines
     // all of it, so it is served without asking the gate.
-    const image = url.pathname.match(/^\/challenge\/([\w-]{12})\.svg$/);
+    const image = url.pathname.match(IMAGE_ROUTE);
     if (image) return brotli(pow.imageOf(image[1]).brotli(), 'image/svg+xml; charset=utf-8', { 'cache-control': 'private, max-age=120', vary: 'Accept-Encoding' });
 
     const gif = () => new Response(GIF, { headers: { 'content-type': 'image/gif', 'cache-control': 'no-store' } });
     // The page's hold: wait.gif is answered once done.gif reports every tile finished
     // (see the gate), so the load event, and with it the refresh, waits for the render.
-    const signal = url.pathname.match(/^\/pow\/([\w-]{12})\/(wait|done)\.gif$/);
+    const signal = url.pathname.match(SIGNAL_ROUTE);
     if (signal) {
-      await (signal[2] === 'wait' ? gate().whenFinished(ip, signal[1]) : gate().finished(ip, signal[1]));
+      const [, nonce, load, kind] = signal;
+      await (kind === 'wait' ? gate().whenFinished(ip, nonce, load) : gate().finished(ip, nonce, load));
       return gif();
     }
-    const beacon = url.pathname.match(/^\/pow\/([\w-]{12})\/(\d+)-(\d+)\.gif$/);
+    const beacon = url.pathname.match(BEACON_ROUTE);
     if (beacon) {
       // Answered only once the gate has it, so the refresh, which follows every beacon's
       // response, finds it recorded. waitUntil keeps the report if the client goes away.

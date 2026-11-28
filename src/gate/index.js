@@ -149,11 +149,12 @@ export function createGate({
     },
     // Resolves true once the page's finished signal arrives, false when the puzzle can
     // no longer be reported, and at once (false) for anything but the visitor's current
-    // puzzle. Only signals sent after the hold began count, so a reload holds again.
-    whenFinished(ip, nonce) {
+    // puzzle. page names the page load (its load token), so each load has its own hold,
+    // and only a signal from that load, sent after the hold began, releases it.
+    whenFinished(ip, nonce, page = '') {
       if (!gate.current(ip, nonce)) return Promise.resolve(false);
       const end = visitors.get(ip).start + windowMs + graceMs;
-      const key = `${ip} ${nonce}`, waiting = holds.get(key) ?? new Set();
+      const key = `${ip} ${nonce} ${page}`, waiting = holds.get(key) ?? new Set();
       holds.set(key, waiting);
       return new Promise(resolve => {
         const release = finished => {
@@ -165,7 +166,7 @@ export function createGate({
         waiting.add(release);
       });
     },
-    finished(ip, nonce) { for (const release of holds.get(`${ip} ${nonce}`) ?? []) release(true); },
+    finished(ip, nonce, page = '') { for (const release of holds.get(`${ip} ${nonce} ${page}`) ?? []) release(true); },
     hasPass: (ip, value) => passes.check(ip, value),
     block(ip) { blocks.set(ip, now() + blockTtlMs); visitors.delete(ip); },
     blockedUntil: ip => blocks.get(ip),

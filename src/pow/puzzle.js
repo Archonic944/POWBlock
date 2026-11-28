@@ -37,7 +37,9 @@ function slot(value, width) {
   if (text.length !== width) throw new Error(`${value} does not take exactly ${width} characters`);
   return marking.on ? `\x01${text}\x02` : text;
 }
-const pos = v => slot(v, 2), nonceSlot = v => slot(v, NONCE_LENGTH);
+// A page load's own token, in every URL the page requests itself (see challengePageOptions).
+export const LOAD_LENGTH = 8, LOAD_PATTERN = '[0-9a-f]{8}', PLACEHOLDER_LOAD = '0'.repeat(LOAD_LENGTH);
+const pos = v => slot(v, 2), nonceSlot = v => slot(v, NONCE_LENGTH), loadSlot = v => slot(v, LOAD_LENGTH);
 export const containerName = r => `q${String(r).padStart(2, '0')}`;
 export function markSlots(render) { marking.on = true; try { return render(); } finally { marking.on = false; } }
 const rgb = c => `rgb(${slot(c[0], 3)},${slot(c[1], 3)},${slot(c[2], 3)})`;
@@ -126,8 +128,13 @@ export function deriveParams(secret, nonce, overrides = {}, answer = null) {
 export const ANSWER_BYTES_PER_PLANTED = READOUT_PARTS * 3;
 export const answerBytes = p => Uint8Array.from(p.planted.flatMap(n => p.colors[n].flat()));
 // How a challenge page is served (see challengePageValues).
-export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
-  ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonceSlot(nonce)}` }, show, imageUrl: `/challenge/${nonceSlot(nonce)}.svg` });
+// load is the page load's token, fresh for every response. Safari reuses images that an
+// earlier load of the same puzzle fetched, even no-store ones, and so never requests them
+// again: beacons and the finished signal would not reach the server, and a cached shared
+// SVG also delays its refresh by seconds. Unique URLs avoid both.
+export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0, load = PLACEHOLDER_LOAD } = {}) =>
+  ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonceSlot(nonce)}` }, show,
+    imageUrl: `/challenge/${nonceSlot(nonce)}/${loadSlot(load)}.svg`, beaconPrefix: `/pow/${nonceSlot(nonce)}/${loadSlot(load)}/` });
 // The planted candidates come first from the 'plant' stream, before the offsets.
 function plantOrder(p, next) {
   const order = Array.from({ length: p.candidates }, (_, i) => i + 1);
@@ -315,11 +322,14 @@ export function imageValues(p, out = []) {
   return out;
 }
 // The values of renderPage(p, challengePageOptions(p.nonce, ...)).
-export function challengePageValues(p, out = []) {
+export function challengePageValues(p, out = [], load = PLACEHOLDER_LOAD) {
   out.push(p.nonce);
   for (const cand of p.cands) candidateValues(cand, out);
-  for (let n = 1; n <= p.candidates; n++) { out.push(p.nonce); for (let j = 0; j < READOUT_PARTS; j++) { out.push(p.offsets[n][j]); out.push(p.nonce); } }
-  out.push(p.nonce); out.push(p.nonce); // the finished signal and the hold
+  for (let n = 1; n <= p.candidates; n++) {
+    out.push(p.nonce); out.push(load);
+    for (let j = 0; j < READOUT_PARTS; j++) { out.push(p.offsets[n][j]); out.push(p.nonce); out.push(load); }
+  }
+  out.push(p.nonce); out.push(load); out.push(p.nonce); out.push(load); // the finished signal and the hold
   return out;
 }
 
