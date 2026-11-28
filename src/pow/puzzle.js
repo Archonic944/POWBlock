@@ -319,6 +319,7 @@ export function challengePageValues(p, out = []) {
   out.push(p.nonce);
   for (const cand of p.cands) candidateValues(cand, out);
   for (let n = 1; n <= p.candidates; n++) { out.push(p.nonce); for (let j = 0; j < READOUT_PARTS; j++) { out.push(p.offsets[n][j]); out.push(p.nonce); } }
+  out.push(p.nonce); out.push(p.nonce); // the finished signal and the hold
   return out;
 }
 
@@ -396,14 +397,31 @@ export const TILE_COPY = `<p>Each tile is a very complicated SVG. After renderin
 export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot(p.nonce)}/`, refresh = null, continueUrl = null, title = 'Checking your browser', show = true, debugPrefix = null, imageUrl = null } = {}) {
   const ids = indices ?? Array.from({ length: p.candidates }, (_, i) => i + 1);
   const meta = refresh ? `<meta http-equiv="refresh" content="${refresh.delay};url=${refresh.url}">` : '';
-  const W = p.size + 1;
+  const W = p.size + 1, row = p.period + 1, rows = READOUT_PARTS * row;
+  // The finished signal. Until a tile's shape is applied its float is a full square, so
+  // the last part's line lands below it and the tile is 1 pixel taller than the float.
+  // Once applied, every reading is at most period, whatever the result, and the tile is
+  // exactly the float's height. (The last row grows because no row follows it to be
+  // displaced.) Equal grid rows (1fr) are as tall as the tallest tile, and so is the
+  // sensor cell r-d: it has the finished height only when every tile is finished, and
+  // then requests done.gif. Like the beacons' rules, the test is a range, which never
+  // matches the zero size a container has before its first layout. The server holds
+  // wait.gif until then, which keeps the load event, and so the refresh, waiting.
+  // Show mode crops each tile to its readout rows with a negative margin.
+  const crop = Math.max(0, p.size - rows);
+  const finished = Math.max(p.size, rows) - (show ? crop - 2 : 0); // show mode adds a 1px border
   const css = [
     `.pow{position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden}`,
-    `r-k,r-q,r-w,r-p,r-f,r-c,r-x{display:block}`,
+    `r-g{display:grid;grid-template-columns:${W}px;grid-auto-rows:1fr}`,
+    `r-k,r-q,r-w,r-p,r-f,r-c,r-x,r-d,r-e,.pow>img{display:block}`,
     `r-k{position:relative;width:${W}px}`,
     `r-q{display:flow-root;width:${W}px;line-height:1px;font-size:1px}`,
     `r-f{float:left;width:${p.size}px;height:${p.size}px;shape-outside:var(--s);shape-image-threshold:0.5}`,
-    `r-w{height:${p.period + 1}px}`,
+    `r-w{height:${row}px}`,
+    `r-q>r-w:last-child{height:auto;min-height:${row}px}`,
+    `r-d{container:done/size}`,
+    `r-e{width:1px;height:1px}`,
+    `@container done (${finished - 0.5}px<height<${finished + 0.5}px){r-e{background-image:var(--d)}}`,
     `r-p{position:relative}`,
     `r-p>i{display:inline-block;width:${W}px;height:1px;vertical-align:top}`,
     `r-c{position:absolute;inset:0 auto 0 0;width:1px;container-type:size}`,
@@ -415,9 +433,11 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
     ...(debugPrefix ? debugCss(p, debugPrefix) : []),
     ...(show ? [
-      `.pow{position:static;width:auto;height:auto;overflow:visible;display:flex;flex-wrap:wrap;gap:12px}`,
+      `.pow{position:static;width:auto;height:auto;overflow:visible}`,
+      `r-g{grid-template-columns:repeat(auto-fill,222px);gap:12px}`,
       `body{max-width:none}`,
-      `r-k{border:1px solid #888;background:#fff;width:220px;height:${READOUT_PARTS * (p.period + 1)}px;overflow:hidden}`,
+      `r-k{border:1px solid #888;background:#fff;width:220px;overflow:hidden}`,
+      `r-q{margin-bottom:${-crop}px}`,
       `r-l{position:absolute;right:4px;top:2px;font:12px monospace;color:#888;z-index:1}`,
       `r-p>i{background:#06c}`,
       `r-x{width:10px;height:10px;border:1px solid #c00;background-color:#fff}`,
@@ -431,5 +451,6 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot
     (debugPrefix ? `<p><a href="${continueUrl ?? '#'}">Continue</a></p>` : '') +
     (debugPrefix ? `<p>You are in debug mode. The page will not refresh automatically.</p><r-z></r-z>` : '') +
     (show ? TILE_COPY : '') +
-    `<div class="pow" aria-hidden="true">${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}</div></body></html>`;
+    `<div class="pow" aria-hidden="true"><r-g>${ids.map(n => renderCandidate(p, n, beaconPrefix, show, debugPrefix, imageUrl)).join('')}` +
+    `<r-d><r-e style="--d:url(${beaconPrefix}done.gif)"></r-e></r-d></r-g><img src="${beaconPrefix}wait.gif" alt="" width="1" height="1"></div></body></html>`;
 }

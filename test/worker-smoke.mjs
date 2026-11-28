@@ -37,7 +37,10 @@ try {
   step('a noscript browser passes');
   const ctx = await browser.newContext({ javaScriptEnabled: false });
   const page = await ctx.newPage(), t0 = Date.now();
-  const first = (await (await page.goto(base + '/')).text()).match(/continue\?c=([\w-]+)/)[1];
+  // The page refreshes as soon as it loads, so its nonce comes from its hold request.
+  const held = page.waitForRequest(/\/wait\.gif$/);
+  await page.goto(base + '/', { waitUntil: 'commit' });
+  const first = (await held).url().match(/\/pow\/([\w-]+)\/wait\.gif$/)[1];
   let title = '';
   while (Date.now() - t0 < 60_000) { title = await page.title().catch(() => ''); if (title === 'Welcome') break; await page.waitForTimeout(100); }
   assert.equal(title, 'Welcome', 'passed');

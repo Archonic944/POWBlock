@@ -19,7 +19,7 @@ import image from '../build/templates/image.bin';
 export { GateObject } from './gate/durable.js';
 
 const prebuilt = { 'page:shown': loadTemplate(pageShown), 'page:hidden': loadTemplate(pageHidden), image: loadTemplate(image) };
-const CONTINUE_GRACE_MS = 500, WARM_UP_ROUNDS = 6;
+const WARM_UP_ROUNDS = 6;
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const BLOCKED = '<!doctype html><title>Access blocked</title><h1>Access blocked</h1><p>Access from this IP address is temporarily blocked for not passing the POWBlock rendering challenge.</p>';
 const WELCOME = '<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p><p><a href="/reset">Reset my session</a></p>';
@@ -79,18 +79,25 @@ export default {
     const image = url.pathname.match(/^\/challenge\/([\w-]{12})\.svg$/);
     if (image) return brotli(pow.imageOf(image[1]).brotli(), 'image/svg+xml; charset=utf-8', { 'cache-control': 'private, max-age=120', vary: 'Accept-Encoding' });
 
+    const gif = () => new Response(GIF, { headers: { 'content-type': 'image/gif', 'cache-control': 'no-store' } });
+    // The page's hold: wait.gif is answered once done.gif reports every tile finished
+    // (see the gate), so the load event, and with it the refresh, waits for the render.
+    const signal = url.pathname.match(/^\/pow\/([\w-]{12})\/(wait|done)\.gif$/);
+    if (signal) {
+      await (signal[2] === 'wait' ? gate().whenFinished(ip, signal[1]) : gate().finished(ip, signal[1]));
+      return gif();
+    }
     const beacon = url.pathname.match(/^\/pow\/([\w-]{12})\/(\d+)-(\d+)\.gif$/);
     if (beacon) {
-      // The page's refresh can fire while beacons are still in flight, and a request whose
-      // client has gone is cancelled. waitUntil delivers the report anyway (seen on iOS).
-      ctx.waitUntil(gate().report(ip, beacon[1], Number(beacon[2]), Number(beacon[3])));
-      return new Response(GIF, { headers: { 'content-type': 'image/gif', 'cache-control': 'no-store' } });
+      // Answered only once the gate has it, so the refresh, which follows every beacon's
+      // response, finds it recorded. waitUntil keeps the report if the client goes away.
+      const reported = gate().report(ip, beacon[1], Number(beacon[2]), Number(beacon[3]));
+      ctx.waitUntil(reported);
+      await reported;
+      return gif();
     }
 
     if (url.pathname === '/continue') {
-      // The meta refresh fires after the page's load event, which includes the beacons;
-      // wait briefly for any still in transit.
-      await new Promise(r => setTimeout(r, CONTINUE_GRACE_MS));
       const result = await gate().redeem(ip, url.searchParams.get('c') ?? '');
       if (result.blocked) return blocked(result.blocked);
       if (!result.pass) return redirect('/');

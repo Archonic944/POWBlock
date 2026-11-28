@@ -29,7 +29,8 @@ export function createPowServer({
   clientIp = req => req.socket.remoteAddress?.replace(/^::ffff:/i, ''),
   refreshDelaySec = 0,
   fixedNonce = null,
-  continueGraceMs = 500,
+  // The page's hold (see the gate) already waits for every beacon; this is extra.
+  continueGraceMs = 0,
   // Challenge pages and images are brotli recipes, nearly free to send. A client that
   // does not accept brotli could make the server compress 7.5 MB per challenge with
   // gzip instead, so that fallback is for local development (browsers only offer
@@ -157,6 +158,12 @@ export function createPowServer({
       // Firefox keeps separate image entries per fragment; let its HTTP cache reuse the bytes.
       return send(req, res, 200, { 'content-type': 'image/svg+xml; charset=utf-8',
         'cache-control': `private, max-age=${gate.windowMs / 1000}, must-revalidate`, vary: 'Accept-Encoding' }, pow.image(c));
+    }
+    const signal = url.pathname.match(/^\/pow\/([\w-]+)\/(wait|done)\.gif$/);
+    if (signal) {
+      const gif = () => send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
+      if (signal[2] === 'done') { log('finished', signal[1]); gate.finished(ip, signal[1]); return gif(); }
+      return void gate.whenFinished(ip, signal[1]).then(finished => { log('released', signal[1], finished ? '' : '(puzzle over)'); gif(); });
     }
     const beacon = url.pathname.match(/^\/pow\/([\w-]+)\/(\d+)-(\d+)\.gif$/);
     if (beacon) return handleBeacon(req, res, ip, beacon[1], Number(beacon[2]), Number(beacon[3]));

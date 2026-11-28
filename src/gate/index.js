@@ -17,6 +17,11 @@
 // - Passes. A pass is a signed cookie, valid for passTtlMs and only from the IP
 //   address that earned it.
 // - Blocks. A false claim (a decoy reported as computed) blocks the IP address.
+// - Holds. The challenge page refreshes after its load event, which waits for a hold
+//   image (whenFinished). The page signals once the browser has finished every tile,
+//   right or wrong (finished), which releases the hold. A browser that never finishes
+//   could not pass anyway, so a hold ends only with its puzzle: when the window and
+//   its grace period are over. Holds are in memory: an open request keeps the host up.
 //
 // State goes through three stores, in memory by default: visitors, blocks, and the
 // pool's retired entries. A host can keep them durably (src/gate/durable.js does).
@@ -92,6 +97,8 @@ export function createGate({
     return { index: null, nonce: hmac(`live:${ip}:${start}:${reroll}`).toString('base64url').slice(0, 12), answer: null };
   }
 
+  const holds = new Map(); // `${ip} ${nonce}` -> Set of release functions
+
   const gate = {
     // The visitor's current puzzle, starting a window if none is open; null if there is
     // no puzzle to give (see live).
@@ -140,6 +147,25 @@ export function createGate({
       visitors.delete(ip);
       return passes.issue(ip);
     },
+    // Resolves true once the page's finished signal arrives, false when the puzzle can
+    // no longer be reported, and at once (false) for anything but the visitor's current
+    // puzzle. Only signals sent after the hold began count, so a reload holds again.
+    whenFinished(ip, nonce) {
+      if (!gate.current(ip, nonce)) return Promise.resolve(false);
+      const end = visitors.get(ip).start + windowMs + graceMs;
+      const key = `${ip} ${nonce}`, waiting = holds.get(key) ?? new Set();
+      holds.set(key, waiting);
+      return new Promise(resolve => {
+        const release = finished => {
+          clearTimeout(timer); waiting.delete(release);
+          if (!waiting.size && holds.get(key) === waiting) holds.delete(key);
+          resolve(finished);
+        };
+        const timer = setTimeout(release, Math.max(0, end - now()), false);
+        waiting.add(release);
+      });
+    },
+    finished(ip, nonce) { for (const release of holds.get(`${ip} ${nonce}`) ?? []) release(true); },
     hasPass: (ip, value) => passes.check(ip, value),
     block(ip) { blocks.set(ip, now() + blockTtlMs); visitors.delete(ip); },
     blockedUntil: ip => blocks.get(ip),
@@ -154,6 +180,6 @@ export function createGate({
 
   const sweeper = sweepEveryMs ? setInterval(gate.sweep, sweepEveryMs) : null;
   sweeper?.unref?.();
-  gate.close = () => clearInterval(sweeper);
+  gate.close = () => { clearInterval(sweeper); for (const waiting of [...holds.values()]) for (const release of [...waiting]) release(false); };
   return gate;
 }

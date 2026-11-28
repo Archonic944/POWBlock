@@ -9,6 +9,7 @@ import { nativeBinary, nativeColors } from '../src/pow/native.js';
 import { STAGE_BOX } from '../src/pow/results.js';
 import { createPow } from '../src/pow/index.js';
 import { createPool, poolNonce } from '../src/gate/pool.js';
+import { createGate } from '../src/gate/index.js';
 import { createPowServer } from '../src/server.js';
 
 const SECRET = 'raster-test';
@@ -195,6 +196,22 @@ test('a visitor keeps one puzzle per window, with limited rerolls', async () => 
     await new Promise(r => setTimeout(r, 1600));
     assert.ok(!seen.includes(await again('v')), 'a new window brings a new puzzle');
   } finally { server.close(); }
+});
+
+test('the page\'s hold lasts until the finished signal, or until its puzzle is over', async () => {
+  const gate = createGate({ secret: SECRET, newChallenge: nonce => ({ nonce, solved: false }), windowMs: 300, graceMs: 100, sweepEveryMs: null });
+  try {
+    const { nonce } = gate.challengeFor('v');
+    assert.equal(await gate.whenFinished('v', 'not-the-puzzle'), false, 'no hold for another puzzle');
+    const held = gate.whenFinished('v', nonce);
+    gate.finished('w', nonce);
+    gate.finished('v', nonce);
+    assert.equal(await held, true, 'the finished signal releases it');
+    gate.finished('v', nonce);
+    const reload = gate.whenFinished('v', nonce), t0 = Date.now();
+    assert.equal(await reload, false, 'an earlier signal does not release a later hold');
+    assert.ok(Date.now() - t0 >= 300, 'which ends with the window and its grace period');
+  } finally { gate.close(); }
 });
 
 test('a pool entry is retired when solved, not when served', async () => {
