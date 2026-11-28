@@ -128,6 +128,8 @@ Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof
 | File | Purpose |
 | --- | --- |
 | `src/server.js` | HTTP server that connects the proof of work and the gate (`npm run serve`) |
+| `src/worker.js` | The same for Cloudflare Workers (`npm run worker:dev`; setup steps in `wrangler.jsonc`) |
+| `src/gate/durable.js` | The gate as a Durable Object, with its state in SQLite |
 | `src/pow/index.js` | Proof-of-work entry point |
 | `src/pow/puzzle.js` | Derives + renders a puzzle based on a nonce |
 | `src/pow/model.js` | Integer model of the shrinking displacement computation |
@@ -138,7 +140,9 @@ Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof
 | `src/gate/index.js` | Assigns puzzles to visitors and handles rerolls, passes, and blocks |
 | `src/gate/pool.js` | Pool of puzzles solved ahead of time |
 | `tools/generate-pool.mjs` | Fills a pool file with solved puzzle answers |
+| `tools/build-templates.mjs` | Prebuilds the brotli templates the Worker ships with |
 | `test/raster.test.js` | Main test suite |
+| `test/worker-smoke.mjs` | End-to-end check of the Worker under `wrangler dev` |
 | `test/raster-validate.js` | Validates actual SVG rendering in Chromium vs. expected output |
 | `.github/workflows/` | CI: Chromium, Chrome, Firefox, WebKit, and Safari checks |
 | `ASYMMETRY.md` | Notes and measurements from earlier designs |

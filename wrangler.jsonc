@@ -1,0 +1,19 @@
+// Cloudflare Workers deployment (src/worker.js). Before the first deploy:
+//   wrangler r2 bucket create powblock-pool
+//   wrangler r2 object put powblock-pool/answers.bin --file <pool file> --remote
+//   wrangler secret put POW_SECRET      (the hex secret the pool was made with)
+// Local development reads POW_SECRET from .dev.vars and uses a local R2 bucket.
+{
+  "name": "powblock",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Templates must match the puzzle code, so they are rebuilt before every run.
+  "build": { "command": "node tools/build-templates.mjs", "watch_dir": "src/pow" },
+  "rules": [{ "type": "Data", "globs": ["**/*.bin"], "fallthrough": false }],
+  "durable_objects": { "bindings": [{ "name": "GATE", "class_name": "GateObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateObject"] }],
+  "r2_buckets": [{ "binding": "POOL", "bucket_name": "powblock-pool" }],
+  "vars": { "POOL_KEY": "answers.bin" },
+  "observability": { "enabled": true }
+}

@@ -18,8 +18,45 @@
 //   address that earned it.
 // - Blocks. A false claim (a decoy reported as computed) blocks the IP address.
 //
-// All state is in the maps below; a Durable Object would hold the same.
+// State goes through three stores, in memory by default: visitors, blocks, and the
+// pool's retired entries. A host can keep them durably (src/gate/durable.js does).
+// The gate writes a visitor back with visitors.set() after every change.
 import crypto from 'node:crypto';
+
+// Pass cookies need no stored state, so they are checked without the rest of the gate.
+export function createPasses(secret, passTtlMs = 3_600_000, now = Date.now) {
+  const sign = data => crypto.createHmac('sha256', secret).update(data).digest('base64url');
+  return {
+    ttlMs: passTtlMs,
+    issue(ip) { const exp = now() + passTtlMs; return `${exp}.${sign(`pass:${exp}:${ip}`)}`; },
+    check(ip, value = '') {
+      const [exp, mac] = value.split('.');
+      if (!exp || !mac || Number(exp) < now()) return false;
+      const want = Buffer.from(sign(`pass:${exp}:${ip}`)), got = Buffer.from(mac);
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    },
+  };
+}
+
+// The default visitor store, in memory.
+function memoryVisitors() {
+  const visitors = new Map(); // IP -> { start, rerolls, index, challenge }
+  return {
+    get: ip => visitors.get(ip),
+    set: (ip, v) => { visitors.set(ip, v); },
+    delete: ip => { visitors.delete(ip); },
+    expire: before => { for (const [ip, v] of visitors) if (v.start < before) visitors.delete(ip); },
+  };
+}
+// The default block store, in memory.
+function memoryBlocks() {
+  const blocked = new Map(); // IP -> block expiry
+  return {
+    get: ip => blocked.get(ip) ?? 0,
+    set: (ip, until) => { blocked.set(ip, until); },
+    sweep: t => { for (const [ip, until] of blocked) if (t >= until) blocked.delete(ip); },
+  };
+}
 
 export function createGate({
   secret,
@@ -32,37 +69,56 @@ export function createGate({
   // A window's puzzle stays reportable this long after the window ends, so a solve
   // that finishes just after the boundary still counts.
   graceMs = 30_000,
+  // Without a pool, or once it is nearly exhausted, assign fresh puzzles that are solved
+  // on the spot. With live false, there is then no puzzle to give (challengeFor
+  // returns null): solving takes far longer than a Worker may spend.
+  live = true,
+  visitors = memoryVisitors(),
+  blocks = memoryBlocks(),
+  // How often to drop expired visitors and blocks; null leaves it to the host (sweep()).
+  sweepEveryMs = 10_000,
   now = Date.now,
 }) {
-  const visitors = new Map(); // IP -> { start, rerolls, index, challenge }
-  const blocked = new Map(); // IP -> block expiry
   const hmac = data => crypto.createHmac('sha256', secret).update(data).digest();
-  const sign = data => hmac(data).toString('base64url');
+  const passes = createPasses(secret, passTtlMs, now);
 
   function assign(ip, start, reroll) {
     if (pool) for (let probe = 0; probe < 32; probe++) {
       const index = hmac(`assign:${ip}:${start}:${reroll}:${probe}`).readUInt32BE(0) % pool.size;
-      if (!pool.isSolved(index)) return { index, nonce: pool.nonce(index), answer: pool.answer(index) };
+      if (!pool.isSolved(index)) return { index, nonce: pool.nonce(index), answer: pool.answer?.(index) ?? null };
     }
     // No pool, or a nearly exhausted one: a fresh puzzle, solved now.
+    if (!live) return null;
     return { index: null, nonce: hmac(`live:${ip}:${start}:${reroll}`).toString('base64url').slice(0, 12), answer: null };
   }
 
   const gate = {
-    // The visitor's current puzzle, starting a window if none is open.
+    // The visitor's current puzzle, starting a window if none is open; null if there is
+    // no puzzle to give (see live).
     challengeFor(ip) {
       let v = visitors.get(ip);
       if (!v || now() - v.start >= windowMs) { v = { start: now(), rerolls: 0, index: null, challenge: null }; visitors.set(ip, v); }
       if (!v.challenge || (v.index !== null && pool.isSolved(v.index))) {
-        const { index, nonce, answer } = assign(ip, v.start, v.rerolls);
-        v.index = index; v.challenge = newChallenge(nonce, answer);
+        const assigned = assign(ip, v.start, v.rerolls);
+        if (!assigned) return null;
+        v.index = assigned.index; v.challenge = newChallenge(assigned.nonce, assigned.answer);
+        visitors.set(ip, v);
       }
       return v.challenge;
     },
+    // The pool index of the visitor's current puzzle, or null for a fresh one.
+    indexOf: ip => visitors.get(ip)?.index ?? null,
     // The visitor's puzzle if it has this nonce; reports for anything else are ignored.
     current(ip, nonce) {
       const c = visitors.get(ip)?.challenge;
       return c && c.nonce === nonce ? c : null;
+    },
+    // One beacon for the visitor's puzzle. A complete decoy blocks the IP address.
+    report(ip, nonce, n, part) {
+      const c = gate.current(ip, nonce), outcome = c ? c.report(n, part) : 'ignored';
+      if (outcome === 'decoy') gate.block(ip);
+      else if (outcome !== 'ignored') visitors.set(ip, visitors.get(ip));
+      return outcome;
     },
     // After a failed attempt. Returns false once the window's rerolls are used up; the
     // visitor then keeps the same puzzle until the window ends.
@@ -70,6 +126,7 @@ export function createGate({
       const v = visitors.get(ip);
       if (!v || v.rerolls >= maxRerolls) return false;
       v.rerolls++; v.challenge = null;
+      visitors.set(ip, v);
       return true;
     },
     // Retires the solved puzzle and returns a pass cookie value, or null if the puzzle
@@ -78,29 +135,25 @@ export function createGate({
       const v = visitors.get(ip);
       if (!v || v.challenge !== challenge || !challenge.solved) return null;
       // Someone else was first: the visitor moves to another puzzle, without a reroll.
-      if (v.index !== null && pool.isSolved(v.index)) { v.challenge = null; return null; }
+      if (v.index !== null && pool.isSolved(v.index)) { v.challenge = null; visitors.set(ip, v); return null; }
       if (v.index !== null) pool.markSolved(v.index);
       visitors.delete(ip);
-      const exp = now() + passTtlMs;
-      return `${exp}.${sign(`pass:${exp}:${ip}`)}`;
+      return passes.issue(ip);
     },
-    hasPass(ip, value = '') {
-      const [exp, mac] = value.split('.');
-      if (!exp || !mac || Number(exp) < now()) return false;
-      const want = Buffer.from(sign(`pass:${exp}:${ip}`)), got = Buffer.from(mac);
-      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    hasPass: (ip, value) => passes.check(ip, value),
+    block(ip) { blocks.set(ip, now() + blockTtlMs); visitors.delete(ip); },
+    blockedUntil: ip => blocks.get(ip),
+    sweep() {
+      const t = now();
+      visitors.expire(t - windowMs - graceMs);
+      blocks.sweep(t);
     },
-    block(ip) { blocked.set(ip, now() + blockTtlMs); visitors.delete(ip); },
-    blockedUntil: ip => blocked.get(ip) ?? 0,
     passTtlMs,
     windowMs,
   };
 
-  const sweeper = setInterval(() => {
-    const t = now();
-    for (const [ip, v] of visitors) if (t - v.start >= windowMs + graceMs) visitors.delete(ip);
-    for (const [ip, until] of blocked) if (t >= until) blocked.delete(ip);
-  }, 10_000).unref();
+  const sweeper = sweepEveryMs ? setInterval(gate.sweep, sweepEveryMs) : null;
+  sweeper?.unref?.();
   gate.close = () => clearInterval(sweeper);
   return gate;
 }

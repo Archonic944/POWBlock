@@ -123,10 +123,17 @@ export const answerBytes = p => Uint8Array.from(p.planted.flatMap(n => p.colors[
 // How a challenge page is served (see challengePageValues).
 export const challengePageOptions = (nonce, { show = true, refreshDelaySec = 0 } = {}) =>
   ({ refresh: { delay: refreshDelaySec, url: `/continue?c=${nonceSlot(nonce)}` }, show, imageUrl: `/challenge/${nonceSlot(nonce)}.svg` });
-function plant(p, next, answer) {
+// The planted candidates come first from the 'plant' stream, before the offsets.
+function plantOrder(p, next) {
   const order = Array.from({ length: p.candidates }, (_, i) => i + 1);
   for (let i = order.length - 1; i > 0; i--) { const j = next(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
-  const plantedOrder = order.slice(0, p.plantedCount);
+  return order.slice(0, p.plantedCount);
+}
+// Which candidates are planted, without deriving the rest of the puzzle.
+export const plantedOf = (secret, nonce, overrides = {}) =>
+  plantOrder({ ...DEFAULTS, ...overrides }, stream(secret, nonce, 'plant')).sort((a, b) => a - b);
+function plant(p, next, answer) {
+  const plantedOrder = plantOrder(p, next);
   p.planted = [...plantedOrder].sort((a, b) => a - b);
   if (answer && answer.length !== p.plantedCount * ANSWER_BYTES_PER_PLANTED) throw new Error('the answer does not match the puzzle parameters');
   const saved = n => { const at = p.planted.indexOf(n) * ANSWER_BYTES_PER_PLANTED; return Array.from({ length: READOUT_PARTS }, (_, j) => [...answer.subarray(at + j * 3, at + j * 3 + 3)]); };

@@ -77,9 +77,9 @@ export function createPowServer({
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = gate.current(ip, nonce);
     if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); log('beacon', nonce, `${n}-${part}`); scheduleReport(c); }
-    const outcome = c?.report(n, part);
+    const outcome = gate.report(ip, nonce, n, part);
     if (outcome === 'hit') log('claim', nonce, n);
-    if (outcome === 'decoy') { gate.block(ip); log('blocked-decoy', nonce, n, ip); }
+    if (outcome === 'decoy') log('blocked-decoy', nonce, n, ip);
   }
 
   function handleDebug(req, res, ip, nonce, name) {

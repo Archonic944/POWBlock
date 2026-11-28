@@ -8,7 +8,8 @@
 //   pow.page(c), pow.image(c)                     // the challenge page and its shared SVG, as a Document
 //   c.report(n, part)                             // 'pending' | 'hit' | 'decoy' | 'ignored'
 //   c.solved                                      // every planted candidate fully reported
-import { deriveParams, answerBytes, renderPage, challengeSvg, challengePageOptions, challengePageValues, imageValues, candidateSvg, readings, READOUT_PARTS } from './puzzle.js';
+//   pow.judge(nonce)                              // a challenge that only judges beacons, without the puzzle
+import { deriveParams, plantedOf, answerBytes, renderPage, challengeSvg, challengePageOptions, challengePageValues, imageValues, candidateSvg, readings, DEFAULTS, READOUT_PARTS, ANSWER_BYTES_PER_PLANTED } from './puzzle.js';
 import { compileTemplate, fillTemplate, fillCompressed } from './template.js';
 import { renderResults, STAGE_BOX } from './results.js';
 import { stageSizes } from './model.js';
@@ -20,19 +21,21 @@ const document = (template, values) => ({ brotli: () => fillCompressed(template,
 
 // One attempt at one puzzle: the beacons received so far. A candidate counts once all
 // of its readout parts have reported. A complete report of a decoy means the client
-// claimed a result it did not compute.
+// claimed a result it did not compute. params is the whole puzzle, when it is needed
+// to build pages; judging needs only the planted candidates.
 export class Challenge {
-  constructor(params) {
+  constructor(nonce, planted, candidates, params = null) {
+    this.nonce = nonce;
     this.params = params;
-    this.nonce = params.nonce;
-    this.planted = new Set(params.planted);
+    this.candidates = candidates;
+    this.planted = new Set(planted);
     this.parts = new Map();
     this.seen = new Set();
     this.hits = new Set();
     this.failed = false;
   }
   report(n, part) {
-    if (this.failed || this.seen.has(n) || !(n >= 1 && n <= this.params.candidates) || !(part >= 0 && part < READOUT_PARTS)) return 'ignored';
+    if (this.failed || this.seen.has(n) || !(n >= 1 && n <= this.candidates) || !(part >= 0 && part < READOUT_PARTS)) return 'ignored';
     const got = this.parts.get(n) ?? new Set();
     got.add(part); this.parts.set(n, got);
     if (got.size < READOUT_PARTS) return 'pending';
@@ -42,24 +45,58 @@ export class Challenge {
     return 'decoy';
   }
   get solved() { return !this.failed && this.hits.size === this.planted.size; }
+  // The beacons received so far, as plain data, for storing (see pow.judge).
+  get state() { return { parts: [...this.parts].map(([n, got]) => [n, [...got]]), seen: [...this.seen], hits: [...this.hits], failed: this.failed }; }
+  restore({ parts, seen, hits, failed }) {
+    this.parts = new Map(parts.map(([n, got]) => [n, new Set(got)]));
+    this.seen = new Set(seen); this.hits = new Set(hits); this.failed = failed;
+    return this;
+  }
 }
+const fullChallenge = p => new Challenge(p.nonce, p.planted, p.candidates, p);
 
-export function createPow({ secret, config = {} }) {
-  const templates = new Map();
-  const template = (key, render, values) => {
-    if (!templates.has(key)) templates.set(key, compileTemplate(render, values, config));
+// The templates a server can serve, by key. Each is compiled once per configuration
+// (about half a second), or loaded prebuilt (see loadTemplate).
+const TEMPLATES = {
+  'page:shown': { render: p => renderPage(p, challengePageOptions(p.nonce, { show: true })), values: challengePageValues },
+  'page:hidden': { render: p => renderPage(p, challengePageOptions(p.nonce, { show: false })), values: challengePageValues },
+  image: { render: challengeSvg, values: imageValues },
+};
+export const TEMPLATE_KEYS = Object.keys(TEMPLATES);
+
+// prebuilt: templates by key, from loadTemplate. With them, nothing is compiled while
+// serving, and a missing one is an error.
+export function createPow({ secret, config = {}, prebuilt = null }) {
+  const templates = new Map(prebuilt ? Object.entries(prebuilt) : []);
+  const template = key => {
+    if (!templates.has(key)) {
+      if (prebuilt) throw new Error(`template ${key} was not prebuilt`);
+      templates.set(key, compileTemplate(TEMPLATES[key].render, TEMPLATES[key].values, config));
+    }
     return templates.get(key);
   };
+  const p = { ...DEFAULTS, ...config };
+  // The image depends only on the candidates, not on the answer.
+  const placeholder = new Uint8Array(p.plantedCount * ANSWER_BYTES_PER_PLANTED);
   return {
     solve: nonce => answerBytes(deriveParams(secret, nonce, config)),
-    challenge: (nonce, answer = null) => new Challenge(deriveParams(secret, nonce, config, answer)),
+    challenge: (nonce, answer = null) => fullChallenge(deriveParams(secret, nonce, config, answer)),
+    // state: a stored Challenge.state, to continue judging after a restart.
+    judge: (nonce, state = null) => {
+      const c = new Challenge(nonce, plantedOf(secret, nonce, config), p.candidates);
+      return state ? c.restore(state) : c;
+    },
     // A saved answer is checked against a fresh solve, for instance when loading a pool.
     verifyAnswer: (nonce, answer) => Buffer.from(answerBytes(deriveParams(secret, nonce, config))).equals(Buffer.from(answer)),
+    // The challenge page. Templates assume no refresh delay; with one, the page is
+    // rendered as plain text (slow, for experiments).
     page(c, { show = true, refreshDelaySec = 0 } = {}) {
-      const t = template(`page:${show}:${refreshDelaySec}`, p => renderPage(p, challengePageOptions(p.nonce, { show, refreshDelaySec })), challengePageValues);
-      return document(t, challengePageValues(c.params));
+      if (refreshDelaySec) return Buffer.from(renderPage(c.params, challengePageOptions(c.nonce, { show, refreshDelaySec })));
+      return document(template(show ? 'page:shown' : 'page:hidden'), challengePageValues(c.params));
     },
-    image: c => document(template('image', challengeSvg, imageValues), imageValues(c.params)),
+    image: c => document(template('image'), imageValues(c.params)),
+    imageOf: nonce => document(template('image'), imageValues(deriveParams(secret, nonce, config, placeholder))),
+    template,
     // The debug page reports every reading bit by bit and does not refresh.
     debugPage: (c, { continueUrl, debugPrefix }) =>
       Buffer.from(renderPage(c.params, { ...challengePageOptions(c.nonce), refresh: null, continueUrl, debugPrefix })),

@@ -71,10 +71,35 @@ export const fillCompressed = (template, values) => realize(template.recipe, val
 
 // The document as text, for clients that do not accept brotli.
 export function fillTemplate(template, values) {
-  const { parts, widths } = template, fill = valueBytes(template, values);
+  const { parts, widths } = template;
+  if (!parts) throw new Error('a prebuilt template has no text; only fillCompressed works');
+  const fill = valueBytes(template, values);
   const out = Buffer.allocUnsafe(template.fixedBytes + template.slotBytes);
   let pos = 0, from = 0;
   for (let i = 0; i < widths.length; i++) { pos += parts[i].copy(out, pos); out.set(fill.subarray(from, from + widths[i]), pos); pos += widths[i]; from += widths[i]; }
   parts[parts.length - 1].copy(out, pos);
   return out;
+}
+
+// A compiled template as bytes, for shipping prebuilt (tools/build-templates.mjs). Only
+// what fillCompressed needs is kept; a loaded template cannot produce text.
+//   u32 header length, JSON header, padding to 4 bytes, then the recipe's bit values
+//   (u32), literal codes (u32 x 256), bit lengths (u8), literal lengths (u8 x 256), and
+//   value widths (u8).
+export function serializeTemplate(template) {
+  const r = template.recipe;
+  const header = Buffer.from(JSON.stringify({ length: r.length, slots: r.slots, maxBytes: r.maxBytes, ops: r.values.length, values: template.widths.length, slotBytes: template.slotBytes }));
+  const pad = (4 - (4 + header.length) % 4) % 4, size = Buffer.alloc(4);
+  size.writeUInt32LE(header.length + pad);
+  const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+  return Buffer.concat([size, header, Buffer.alloc(pad, 32), bytes(r.values), bytes(r.literalCodes), bytes(r.lengths), bytes(r.literalLengths), bytes(template.widths)]);
+}
+// Views into the bytes; nothing is copied.
+export function loadTemplate(data) {
+  const buf = data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+  const headerBytes = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, headerBytes)));
+  let at = 4 + headerBytes;
+  const take = (Type, n) => { const a = new Type(buf, at, n); at += n * Type.BYTES_PER_ELEMENT; return a; };
+  const values = take(Uint32Array, h.ops), literalCodes = take(Uint32Array, 256), lengths = take(Uint8Array, h.ops), literalLengths = take(Uint8Array, 256), widths = take(Uint8Array, h.values);
+  return { parts: null, widths, slotBytes: h.slotBytes, recipe: { length: h.length, slots: h.slots, maxBytes: h.maxBytes, values, literalCodes, lengths, literalLengths } };
 }
