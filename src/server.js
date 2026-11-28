@@ -28,6 +28,7 @@ export function createPowServer({
   // CF-Connecting-IP).
   clientIp = req => req.socket.remoteAddress?.replace(/^::ffff:/i, ''),
   refreshDelaySec = 0,
+  fixedNonce = null,
   continueGraceMs = 500,
   // Challenge pages and images are brotli recipes, nearly free to send. A client that
   // does not accept brotli could make the server compress 7.5 MB per challenge with
@@ -37,7 +38,7 @@ export function createPowServer({
   log = () => {},
 } = {}) {
   const pow = createPow({ secret, config });
-  const gate = createGate({ secret, pool, windowMs, maxRerolls, passTtlMs, blockTtlMs, newChallenge: (nonce, answer) => pow.challenge(nonce, answer) });
+  const gate = createGate({ secret, pool, windowMs, maxRerolls, passTtlMs, blockTtlMs, newChallenge: (nonce, answer) => fixedNonce ? pow.challenge(fixedNonce) : pow.challenge(nonce, answer) });
   const completed = new Map(); // private receipt -> solved puzzle, for the results page
 
   const sweeper = setInterval(() => { for (const [receipt, c] of completed) if (Date.now() >= c.expires) completed.delete(receipt); }, 10_000).unref();
@@ -76,7 +77,8 @@ export function createPowServer({
     // Always answer with a tiny image; the outcome is only visible through /continue.
     send(req, res, 200, { 'content-type': 'image/gif' }, GIF);
     const c = gate.current(ip, nonce);
-    if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); log('beacon', nonce, `${n}-${part}`); scheduleReport(c); }
+    if (c?.debug) { c.debug.beacons.push(`${n}-${part}`); scheduleReport(c); }
+    log('beacon', nonce, `${n}-${part}`);
     const outcome = gate.report(ip, nonce, n, part);
     if (outcome === 'hit') log('claim', nonce, n);
     if (outcome === 'decoy') log('blocked-decoy', nonce, n, ip);
@@ -145,6 +147,7 @@ export function createPowServer({
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://local'), cookies = parseCookies(req.headers.cookie), ip = clientIp(req);
+    if (url.pathname === '/' || url.pathname === '/continue') log('request', req.url, JSON.stringify(req.headers));
     if (gate.blockedUntil(ip) > Date.now()) return sendBlocked(req, res, ip);
     const image = url.pathname.match(/^\/challenge\/([\w-]+)\.svg$/);
     if (image) {
@@ -176,8 +179,12 @@ export function createPowServer({
     // Background requests (including Chrome DevTools' workspace discovery) must not
     // start a challenge window.
     if (url.pathname !== '/') return send(req, res, 404, {}, null);
-    if (url.searchParams.has('debug')) return issueChallenge(req, res, ip, { debug: true });
-    if (!gate.hasPass(ip, cookies.pow_pass)) return issueChallenge(req, res, ip, { show: url.searchParams.get('show') !== '0' });
+    // ?debug turns debug mode on until ?debug=0, so it survives resets and rerolls.
+    if (url.searchParams.has('debug')) {
+      const on = url.searchParams.get('debug') !== '0';
+      return send(req, res, 303, { location: '/', 'set-cookie': `pow_debug=${on ? 1 : ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${on ? 86400 : 0}` });
+    }
+    if (!gate.hasPass(ip, cookies.pow_pass)) return issueChallenge(req, res, ip, cookies.pow_debug === '1' ? { debug: true } : { show: url.searchParams.get('show') !== '0' });
     const result = completed.get(cookies.pow_result);
     if (result && Date.now() < result.expires) {
       result.html ??= pow.results(result.params);
@@ -192,7 +199,9 @@ export function createPowServer({
 
 // POW_SECRET (hex) keeps the secret across restarts. POW_POOL names a pool file from
 // tools/generate-pool.mjs made with that secret. POW_ALLOW_GZIP=1 or 0 overrides the
-// gzip fallback's default (on unless NODE_ENV=production).
+// gzip fallback's default (on unless NODE_ENV=production). POW_REFRESH_DELAY (seconds)
+// delays the challenge page's refresh, and POW_FIXED_NONCE serves every visitor that one
+// puzzle; both are for experiments.
 function configuredServer() {
   const secret = process.env.POW_SECRET ? Buffer.from(process.env.POW_SECRET, 'hex') : undefined;
   if (process.env.POW_POOL && !secret) throw new Error('POW_POOL needs the POW_SECRET it was generated with');
@@ -205,7 +214,8 @@ function configuredServer() {
     console.log(`pool: ${pool.unsolved} of ${pool.size} puzzles unsolved`);
   }
   const allowGzip = process.env.POW_ALLOW_GZIP ? process.env.POW_ALLOW_GZIP === '1' : undefined;
-  return createPowServer({ secret, pool, allowGzip, log: (...a) => console.log(new Date().toISOString(), ...a) });
+  const refreshDelaySec = Number(process.env.POW_REFRESH_DELAY ?? 0), fixedNonce = process.env.POW_FIXED_NONCE ?? null;
+  return createPowServer({ secret, pool, allowGzip, refreshDelaySec, fixedNonce, log: (...a) => console.log(new Date().toISOString(), ...a) });
 }
 
 let functionServer;
