@@ -112,9 +112,9 @@ Under that model, there is a 0.0012% chance that **each** puzzle hits by chance.
 
 ## Pooling
 
-Solving a challenge's planted puzzle takes around 20ms on my machine (native C implementation), which is the only expensive part of making a challenge. So the server solves puzzles ahead of time: a pool of 50,000 answers, 12 bytes each (600 KB). Pool puzzle *i* has a nonce derived from the secret and *i*, so the server rebuilds the rest of the puzzle from the nonce in about 1.5ms.
+Solving a challenge's planted puzzle takes around 20ms on my machine (native C implementation), which is the only expensive part of making a challenge. The demo server solves puzzles ahead of time: a pool of 1 million answers, 12 bytes each.
 
-The page and SVG are never stored either. Every challenge has the same text apart from about 36,000 numbers per file, each written at a fixed width, so each file is compressed once into a brotli "recipe" (`src/pow/brotli.js`) with the numbers left as holes. Serving a challenge writes its numbers into the recipe's bit stream, with no compression search: about 1.6ms per file, around 75 KB each. In total, a new visitor costs about 5ms.
+Every challenge has the same HTML, CSS, and SVG text except for about 36,000 numbers per file. Each file is compressed once into a brotli "recipe" (`src/pow/brotli.js`) with the numbers left as placeholders. Serving a challenge writes its numbers into directly into the compressed template's bit stream. This lets us do most of the compression work up front, so we don't have to Brotli compress megabytes of text ever time we serve a puzzle.
 
 Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof of work in `src/pow/`:
 
