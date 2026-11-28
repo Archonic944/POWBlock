@@ -15,5 +15,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateObject"] }],
   "r2_buckets": [{ "binding": "POOL", "bucket_name": "powblock-pool" }],
   "vars": { "POOL_KEY": "answers.bin" },
+  // Needs powbox.fyi as a zone on the same Cloudflare account (its nameservers set there).
+  "routes": [{ "pattern": "powbox.fyi", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   "observability": { "enabled": true }
 }

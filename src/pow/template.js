@@ -44,6 +44,32 @@ export function compileTemplate(render, values, config = {}) {
   return { parts, widths, slotBytes: widths.reduce((a, b) => a + b, 0), fixedBytes: parts.reduce((sum, b) => sum + b.length, 0), recipe: compileRecipe(bytes, variable, likely) };
 }
 
+// Writes values straight into the bytes the recipe fills in, each zero-padded to its
+// slot's width, so no list of values is built. Use: emit values with push(), then
+// compressed().
+export function valueWriter(template) {
+  const { widths } = template, out = new Uint8Array(template.slotBytes);
+  let i = 0, pos = 0;
+  return {
+    push(v) {
+      const w = widths[i++];
+      if (typeof v === 'number') {
+        let x = v;
+        for (let k = w - 1; k >= 0; k--) { const q = (x / 10) | 0; out[pos + k] = 48 + x - q * 10; x = q; }
+        if (x !== 0 || v < 0 || v !== (v | 0)) throw new Error(`${v} does not fit ${w} digits`);
+      } else {
+        if (v.length !== w) throw new Error(`${v} is not ${w} characters long`);
+        for (let k = 0; k < w; k++) out[pos + k] = v.charCodeAt(k);
+      }
+      pos += w;
+    },
+    compressed() {
+      if (i !== widths.length) throw new Error(`expected ${widths.length} values, got ${i}`);
+      return realize(template.recipe, out);
+    },
+  };
+}
+
 // The value bytes in order, each value zero-padded to its slot's width. Values are
 // non-negative integers or ASCII strings (nonces).
 function valueBytes(template, values) {

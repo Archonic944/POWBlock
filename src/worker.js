@@ -19,17 +19,21 @@ import image from '../build/templates/image.bin';
 export { GateObject } from './gate/durable.js';
 
 const prebuilt = { 'page:shown': loadTemplate(pageShown), 'page:hidden': loadTemplate(pageHidden), image: loadTemplate(image) };
-const CONTINUE_GRACE_MS = 500;
+const CONTINUE_GRACE_MS = 500, WARM_UP_ROUNDS = 6;
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const BLOCKED = '<!doctype html><title>Access blocked</title><h1>Access blocked</h1><p>Access from this IP address is temporarily blocked for not passing the POWBlock rendering challenge.</p>';
 const WELCOME = '<!doctype html><title>Welcome</title><h1>Welcome</h1><p>You passed the CSS proof of work.</p><p><a href="/reset">Reset my session</a></p>';
 const UNAVAILABLE = '<!doctype html><title>Try again later</title><h1>Try again later</h1><p>No challenges are available right now.</p>';
 
-// Run each hot path once while the isolate starts, so the first visitor's request does
-// not pay for compiling them.
+// Run the hot paths a few times while the isolate starts (which has its own time
+// limit), so V8 has optimized them before the first visitor's request: unoptimized,
+// a challenge page takes over 10 ms of CPU.
 {
-  const warm = createPow({ secret: 'warm-up', prebuilt }), c = warm.challenge('warm-up-0000', new Uint8Array(ANSWER_BYTES));
-  warm.page(c).brotli(); warm.page(c, { show: false }).brotli(); warm.image(c).brotli();
+  const warm = createPow({ secret: 'warm-up', prebuilt });
+  for (let i = 0; i < WARM_UP_ROUNDS; i++) {
+    const c = warm.challenge(`warm-up-${String(i).padStart(4, '0')}`, new Uint8Array(ANSWER_BYTES));
+    warm.page(c).brotli(); warm.page(c, { show: false }).brotli(); warm.image(c).brotli();
+  }
 }
 
 let app = null;
@@ -64,7 +68,7 @@ const cookie = (url, name, value, maxAge) => `${name}=${value}; Path=/; HttpOnly
 const blocked = until => html(BLOCKED, 403, { 'retry-after': String(Math.max(1, Math.ceil((until - Date.now()) / 1000))) });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url), cookies = parseCookies(request.headers.get('cookie') ?? '');
     const ip = request.headers.get('cf-connecting-ip') ?? '127.0.0.1';
     const { pow, passes, receipt, readReceipt } = appFor(env);
@@ -77,7 +81,9 @@ export default {
 
     const beacon = url.pathname.match(/^\/pow\/([\w-]{12})\/(\d+)-(\d+)\.gif$/);
     if (beacon) {
-      await gate().report(ip, beacon[1], Number(beacon[2]), Number(beacon[3]));
+      // The page's refresh can fire while beacons are still in flight, and a request whose
+      // client has gone is cancelled. waitUntil delivers the report anyway (seen on iOS).
+      ctx.waitUntil(gate().report(ip, beacon[1], Number(beacon[2]), Number(beacon[3])));
       return new Response(GIF, { headers: { 'content-type': 'image/gif', 'cache-control': 'no-store' } });
     }
 

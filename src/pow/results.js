@@ -150,7 +150,7 @@ ${requestSnippet(p, n)}
   .candidates{grid-template-columns:1fr}
   }
   
-  </style></head><body><main><h1>You passed the CSS proof of work.</h1>
+  </style></head><body><main><h1>You passed the SVG proof of work.</h1>
 ${PAST_INTRO_COPY}${TILE_COPY}
 <p><a href="/reset">Reset my session</a></p>
 <p class="puzzle-id">Puzzle nonce <code>${escapeHtml(p.nonce)}</code></p>

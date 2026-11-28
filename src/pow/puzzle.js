@@ -52,9 +52,14 @@ const ZEROS = Buffer.alloc(4096);
 function stream(secret, nonce, label) {
   const cipher = crypto.createCipheriv('aes-256-ctr', crypto.createHmac('sha256', secret).update(`${label}:${nonce}`).digest(), Buffer.alloc(16));
   let buf = null, at = ZEROS.length;
+  // Each value is the next four bytes, read as a big-endian number, modulo max. The
+  // remainder is taken a byte at a time, so every step is a small integer; a full
+  // 32-bit number would be a double in V8, and double modulo is slow.
   return max => {
     if (at === ZEROS.length) { buf = cipher.update(ZEROS); at = 0; }
-    const v = buf.readUInt32BE(at); at += 4; return v % max;
+    let r = 0;
+    for (let k = 0; k < 4; k++) r = (r * 256 + buf[at++]) % max;
+    return r;
   };
 }
 
@@ -289,31 +294,31 @@ export function candidateSvg(p, cand, { stages = Infinity, box = null } = {}) {
 }
 
 // The values slot() marks, in document order, computed without building the text.
+// out is anything with push(value): an array, or a template's value writer.
 function candidateValues(cand, out) {
-  const [first, ...rest] = cand.stripes;
-  out.push(first.dx, first.dy);
-  for (const r of first.rects) out.push(...r.c);
-  for (const pat of rest) {
-    const col = pat.h === 1;
-    for (const r of pat.rects) out.push(col ? pat.dx + r.x : pat.dy + r.y, ...r.c);
+  const stripes = cand.stripes, first = stripes[0];
+  out.push(first.dx); out.push(first.dy);
+  for (const r of first.rects) { out.push(r.c[0]); out.push(r.c[1]); out.push(r.c[2]); }
+  for (let k = 1; k < stripes.length; k++) {
+    const pat = stripes[k], col = pat.h === 1;
+    for (const r of pat.rects) { out.push(col ? pat.dx + r.x : pat.dy + r.y); out.push(r.c[0]); out.push(r.c[1]); out.push(r.c[2]); }
     out.push(col ? pat.dx : pat.dy);
   }
   for (const pat of cand.fields) {
-    for (const r of pat.rects) out.push(pat.dx + r.x, pat.dy + r.y, ...r.c);
-    out.push(pat.dx, pat.dy);
+    for (const r of pat.rects) { out.push(pat.dx + r.x); out.push(pat.dy + r.y); out.push(r.c[0]); out.push(r.c[1]); out.push(r.c[2]); }
+    out.push(pat.dx); out.push(pat.dy);
   }
   return out;
 }
-export function imageValues(p) {
-  const out = [];
+export function imageValues(p, out = []) {
   for (const cand of p.cands) candidateValues(cand, out);
   return out;
 }
 // The values of renderPage(p, challengePageOptions(p.nonce, ...)).
-export function challengePageValues(p) {
-  const out = [p.nonce];
+export function challengePageValues(p, out = []) {
+  out.push(p.nonce);
   for (const cand of p.cands) candidateValues(cand, out);
-  for (let n = 1; n <= p.candidates; n++) { out.push(p.nonce); for (let j = 0; j < READOUT_PARTS; j++) out.push(p.offsets[n][j], p.nonce); }
+  for (let n = 1; n <= p.candidates; n++) { out.push(p.nonce); for (let j = 0; j < READOUT_PARTS; j++) { out.push(p.offsets[n][j]); out.push(p.nonce); } }
   return out;
 }
 

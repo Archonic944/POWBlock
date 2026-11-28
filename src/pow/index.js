@@ -10,14 +10,18 @@
 //   c.solved                                      // every planted candidate fully reported
 //   pow.judge(nonce)                              // a challenge that only judges beacons, without the puzzle
 import { deriveParams, plantedOf, answerBytes, renderPage, challengeSvg, challengePageOptions, challengePageValues, imageValues, candidateSvg, readings, DEFAULTS, READOUT_PARTS, ANSWER_BYTES_PER_PLANTED } from './puzzle.js';
-import { compileTemplate, fillTemplate, fillCompressed } from './template.js';
+import { compileTemplate, fillTemplate, valueWriter } from './template.js';
 import { renderResults, STAGE_BOX } from './results.js';
 import { stageSizes } from './model.js';
 
 export { READOUT_PARTS };
 
-// A filled template: brotli bytes, or text for clients without brotli.
-const document = (template, values) => ({ brotli: () => fillCompressed(template, values), text: () => fillTemplate(template, values) });
+// A filled template: brotli bytes, or text for clients without brotli. emit(out) pushes
+// the document's values to out.
+const document = (template, emit) => ({
+  brotli: () => { const w = valueWriter(template); emit(w); return w.compressed(); },
+  text: () => fillTemplate(template, emit([])),
+});
 
 // One attempt at one puzzle: the beacons received so far. A candidate counts once all
 // of its readout parts have reported. A complete report of a decoy means the client
@@ -92,10 +96,10 @@ export function createPow({ secret, config = {}, prebuilt = null }) {
     // rendered as plain text (slow, for experiments).
     page(c, { show = true, refreshDelaySec = 0 } = {}) {
       if (refreshDelaySec) return Buffer.from(renderPage(c.params, challengePageOptions(c.nonce, { show, refreshDelaySec })));
-      return document(template(show ? 'page:shown' : 'page:hidden'), challengePageValues(c.params));
+      return document(template(show ? 'page:shown' : 'page:hidden'), out => challengePageValues(c.params, out));
     },
-    image: c => document(template('image'), imageValues(c.params)),
-    imageOf: nonce => document(template('image'), imageValues(deriveParams(secret, nonce, config, placeholder))),
+    image: c => document(template('image'), out => imageValues(c.params, out)),
+    imageOf: nonce => { const params = deriveParams(secret, nonce, config, placeholder); return document(template('image'), out => imageValues(params, out)); },
     template,
     // The debug page reports every reading bit by bit and does not refresh.
     debugPage: (c, { continueUrl, debugPrefix }) =>
