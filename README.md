@@ -122,3 +122,24 @@ Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof
 - A failed attempt gets a different puzzle, up to three times per window.
 - A pool puzzle is retired when someone solves it, not when it is served. One solve buys exactly one pass, so collecting puzzles and solving them ahead of time doesn't make passes cheaper.
 - A pass is tied to the IP address that earned it and lasts an hour.
+
+## Important files
+
+| File | Purpose |
+| --- | --- |
+| `src/server.js` | HTTP server that connects the proof of work and the gate (`npm run serve`) |
+| `src/pow/index.js` | Proof-of-work entry point |
+| `src/pow/puzzle.js` | Derives + renders a puzzle based on a nonce |
+| `src/pow/model.js` | Integer model of the shrinking displacement computation |
+| `src/pow/eval.c` / `src/pow/native.js` | Native C version of the model, used to solve puzzles quickly |
+| `src/pow/template.js` | Builds challenge pages by filling fixed-width values into a compiled template |
+| `src/pow/brotli.js` | Minimal brotli encoder that compresses each template once into a reusable "recipe" (to prevent repeated compression work) |
+| `src/pow/results.js` | The results page shown after a pass |
+| `src/gate/index.js` | Assigns puzzles to visitors and handles rerolls, passes, and blocks |
+| `src/gate/pool.js` | Pool of puzzles solved ahead of time |
+| `tools/generate-pool.mjs` | Fills a pool file with solved puzzle answers |
+| `test/raster.test.js` | Main test suite |
+| `test/raster-validate.js` | Validates actual SVG rendering in Chromium vs. expected output |
+| `.github/workflows/` | CI: Chromium, Chrome, Firefox, WebKit, and Safari checks |
+| `ASYMMETRY.md` | Notes and measurements from earlier designs |
+| `experiments/` | One-off experiments |
