@@ -6,13 +6,11 @@ Times on my machine (Apple M3):
 
 | Browser / engine | Tested version | Average completion time |
 | --- | --- | --- |
-| Chromium | 157.0.8103.78 | 3.80 seconds |
-| Firefox | 148.0 | 3.40 seconds |
-| Safari | 26.6.2 | 5.51 seconds |
+| Chromium | 157.0.8103.78 | 2.84 seconds |
+| Firefox | 148.0 | 3.23 seconds |
+| Safari | 26.6.2 | 4.66 seconds |
 
-Each reported average covers three challenges at device pixel ratio 1 (2 in Safari). JavaScript was disabled except in Safari's WebDriver session; the challenge page itself contains no scripts. Timing runs from navigation until the welcome page, including the continuation flow.
-
-WebKit needs a fresh average: current runs showed missing beacons and challenge retries.
+Each reported average covers three challenges at device pixel ratio 1 (2 in Safari). JavaScript was disabled except in Safari's WebDriver session; the challenge page itself contains no scripts. Timing runs from navigation until the server accepts the solution.
 
 ## Why a proof of work?
 
@@ -102,6 +100,15 @@ That leaves a problem: with a randomly generated target, there is about a 1/17 c
 
 Under that model, there is a 0.0012% chance that **each** puzzle hits by chance. Since the server needs to let the client through, and there's no readout for incorrect puzzles, we need at least one puzzle to be correct. Therefore, we can rig one puzzle during generation to be correct: solve it, and set each target to its calculated paragraph height `mod 17`. Preliminary observation has not shown a quickly observable difference in a "rigged" puzzle (which would defeat our decoy solution).
 
+## Continuing to the next page
+
+The page must go to the next step automatically when all puzzles are complete. To do this, it uses a meta refresh and two images.
+
+- **The hold image (`wait.gif`):** The page loads this image at the start. The server does not send the image until the puzzles are complete.
+- **The sensor image (`done.gif`):** When all tiles have the "complete" height, meaning they are fully rendered, a CSS size query requests `done.gif`. The server then sends `wait.gif`. The page finishes loading, and the refresh starts.
+
+Each page load gets a random 8-character token, to prevent issues with browser caching.
+
 ## Disadvantages over a traditional proof of work
 
 
@@ -122,6 +129,8 @@ Which puzzle a visitor gets is decided in `src/gate/`, separately from the proof
 - A failed attempt gets a different puzzle, up to three times per window.
 - A pool puzzle is retired when someone solves it, not when it is served. One solve buys exactly one pass, so collecting puzzles and solving them ahead of time doesn't make passes cheaper.
 - A pass is tied to the IP address that earned it and lasts an hour.
+
+The current demo is adapted to run on Cloudflare. It uses a Worker to serve the pages, stores the pool of 1 million answers in R2, and the gate state is stored in a Durable Object.
 
 ## Important files
 
