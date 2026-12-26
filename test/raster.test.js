@@ -104,12 +104,15 @@ test('results-page stage SVGs are exact and within the engines\' primitive limit
 });
 
 
-for (const dpr of [1, 1.25]) test(`noscript client passes the challenge at device pixel ratio ${dpr}`, async () => {
+// Real display scaling: Playwright's deviceScaleFactor only emulates a ratio, and Chromium
+// then runs shape images' filters at a different resolution than on a scaled display.
+for (const dpr of [1, 1.25, 1.5, 1.75, 2]) test(`noscript client passes the challenge at device pixel ratio ${dpr}`, async () => {
   const config = { candidates: 12, plantedCount: 2 };
   const fixture = deriveParams(SECRET, poolNonce(SECRET, 0), config);
   const { server, events, base } = await startServer({ config, pool: poolOf(1, config) });
+  const scaled = await chromium.launch({ ...launchOptions(), args: [`--force-device-scale-factor=${dpr}`] });
   try {
-    const ctx = await (await getBrowser()).newContext({ javaScriptEnabled: false, deviceScaleFactor: dpr });
+    const ctx = await scaled.newContext({ javaScriptEnabled: false, viewport: null });
     const page = await ctx.newPage();
     const t0 = Date.now();
     await page.goto(base + '/');
@@ -126,6 +129,7 @@ for (const dpr of [1, 1.25]) test(`noscript client passes the challenge at devic
     console.log(`passed in ${Date.now() - t0} ms`);
     await ctx.close();
   } finally {
+    await scaled.close();
     server.close();
   }
 });

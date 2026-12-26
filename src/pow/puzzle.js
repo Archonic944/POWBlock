@@ -362,17 +362,28 @@ export function renderCandidate(p, n, beaconPrefix, show = true, debugPrefix = n
   return `<r-k id="k${n}"${shared}>${show ? `<r-l>${n}</r-l>` : ''}<r-q><r-f></r-f>${sections}</r-q></r-k>`;
 }
 
-// Firefox samples shape images at device pixels. Its ratios are 60/n; zoom by n/60
-// makes each computation pixel one device pixel. The half-pixel queries absorb its
-// layout rounding. Blink and WebKit sample at CSS pixels and need no adjustment.
+// Firefox and Chromium run a shape image's filters at device pixels, so at a device
+// pixel ratio of 1.5 every displacement lands in the wrong place. Zooming by 1/ratio
+// makes each computation pixel one device pixel; the half-pixel queries absorb layout
+// rounding. WebKit samples at CSS pixels and needs no adjustment. CSS cannot compute the
+// ratio, so there is one rule per ratio. Emulated ratios (DevTools, Playwright's
+// deviceScaleFactor) do not behave like this in Chromium: test with
+// --force-device-scale-factor instead.
+const zoomRule = (ratio, zoom) => `@media (min-resolution:${(ratio - 1e-4).toFixed(5)}dppx) and (max-resolution:${(ratio + 1e-4).toFixed(5)}dppx){.pow{zoom:${zoom}}}`;
+// Firefox's ratios are 60/n.
 function firefoxZoomRules() {
   let css = '';
-  for (let n = 10; n <= 150; n++) {
-    if (n === 60) continue;
-    const d = 60 / n;
-    css += `@media (min-resolution:${(d - 1e-4).toFixed(5)}dppx) and (max-resolution:${(d + 1e-4).toFixed(5)}dppx){.pow{zoom:calc(${n}/60)}}`;
-  }
+  for (let n = 10; n <= 150; n++) if (n !== 60) css += zoomRule(60 / n, `calc(${n}/60)`);
   return css;
+}
+// Chromium's ratio is the display's scale times the browser's zoom level.
+const DISPLAY_SCALES = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.625, 2.75, 3, 3.5, 4];
+const CHROMIUM_ZOOMS = [1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+function chromiumZoomRules() {
+  const ratios = new Map();
+  for (const scale of DISPLAY_SCALES) for (const zoom of CHROMIUM_ZOOMS) ratios.set((scale * zoom).toFixed(4), scale * zoom);
+  ratios.delete('1.0000');
+  return [...ratios.values()].sort((x, y) => x - y).map(ratio => zoomRule(ratio, `calc(1/${+ratio.toFixed(9)})`)).join('');
 }
 // The size query for container q<r>: its height is r (or period, for r = 0) pixels.
 // The results page displays these same conditions.
@@ -440,6 +451,8 @@ export function renderPage(p, { indices = null, beaconPrefix = `/pow/${nonceSlot
     // so their heights exceed period; none can match a beacon rule.
     ...beaconCss(p, 'r-x{background-image:var(--b)}'),
     `@supports (-moz-appearance:none){r-f{shape-outside:var(--single,var(--s))}${firefoxZoomRules()}}`,
+    // Only Chromium knows this property.
+    `@supports (-webkit-app-region:none){${chromiumZoomRules()}}`,
     `body{font:16px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem}`,
     ...(debugPrefix ? debugCss(p, debugPrefix) : []),
     ...(show ? [
